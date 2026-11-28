@@ -498,7 +498,6 @@ class SearchWindow(xbmcgui.WindowXML):
                 self.CHANNELS.reset()
                 self.CHANNELS.addItems(self.channels)
                 self.CHANNELS.selectItem(pos)
-                self.setFocusId(RESULTS)
 
             if valid:
                 item = self._get_channel_item('valid')

@@ -350,16 +350,11 @@ class CloudScraper(Session):
             # Report failed proxy use if applicable
             if kwargs.get('proxies') and hasattr(self, 'proxy_manager'):
                 self.proxy_manager.report_failure(kwargs['proxies'])
-
-            # CRITICAL FIX: Always decrement concurrent request counter on exception
+            raise e
+        finally:
+            # Always release concurrency slot before challenge/403 recursive retries
             if self.current_concurrent_requests > 0:
                 self.current_concurrent_requests -= 1
-            raise e
-        except Exception as e:
-            # CRITICAL FIX: Always decrement concurrent request counter on any exception
-            if self.current_concurrent_requests > 0:
-                self.current_concurrent_requests -= 1
-            raise e
 
         # ------------------------------------------------------------------------------- #
         # Debug the request via the Response object.
@@ -481,10 +476,6 @@ class CloudScraper(Session):
                 if self.debug:
                     print(f'❌ Max 403 retries ({self.max_403_retries}) exceeded, returning 403 response')
 
-        # Decrement concurrent request counter
-        if self.current_concurrent_requests > 0:
-            self.current_concurrent_requests -= 1
-
         return response
 
     # ------------------------------------------------------------------------------- #
@@ -535,7 +526,7 @@ class CloudScraper(Session):
                 base_url = f"{parsed_url.scheme}://{parsed_url.netloc}"
 
                 # Make a lightweight request to trigger challenge solving
-                test_response = super(CloudScraper, self).get(base_url, timeout=30)
+                test_response = super(CloudScraper, self).get(base_url, timeout=(5, 10))
 
                 if self.debug:
                     print(f'Session refresh request status: {test_response.status_code}')
@@ -591,8 +582,9 @@ class CloudScraper(Session):
                 print(f'⏱️ Request throttling: sleeping {sleep_time:.2f}s')
             time.sleep(sleep_time)
 
-        # Wait if too many concurrent requests
-        while self.current_concurrent_requests >= self.max_concurrent_requests:
+        # Wait if too many concurrent requests (bounded to prevent deadlock)
+        wait_deadline = time.monotonic() + 15.0
+        while self.current_concurrent_requests >= self.max_concurrent_requests and time.monotonic() < wait_deadline:
             if self.debug:
                 print(f'🚦 Concurrent request limit reached ({self.current_concurrent_requests}/{self.max_concurrent_requests}), waiting...')
             time.sleep(0.1)

@@ -118,6 +118,7 @@ def _load_cloudscraper():
 
 def create_cloudscraper_session(interpreter=None, fallback_to_requests=True, **kwargs):
     """Create a cloudscraper session with safe interpreter selection and requests fallback."""
+    kwargs.setdefault("auto_refresh_on_403", False)
     chosen = interpreter
     if not chosen:
         chosen = "js2py" if is_js2py_available() else "native"

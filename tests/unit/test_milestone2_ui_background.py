@@ -570,3 +570,84 @@ def test_service_schedule_updater_and_settings_changed_handle_none_timer(monkeyp
     mon.settings_pre = {"show_once": True, "addon_update_timer": None}
     mon.onSettingsChanged()
     assert mon.updaterPeriod == 1
+
+
+def test_globalsearch_does_not_focus_empty_results(monkeypatch):
+    """Reproduces 'Control 102 in window 13000 has been asked to focus, but it can't' when RESULTS is empty."""
+    win = _make_search_window_for_test(monkeypatch, mode="search", async_lag=False)
+    focus_calls = []
+    win.setFocusId = lambda cid: focus_calls.append(cid)
+
+    # First update adds 'valid' tab before any items exist in RESULTS
+    win.update("chan1", [], [])
+
+    assert globalsearch.RESULTS not in focus_calls
+
+
+def test_news_get_newest_skips_channel_without_newest(monkeypatch):
+    """news.get_newest must skip channels lacking callable newest() without logging AttributeError."""
+    from specials import news
+
+    fake_mod = types.SimpleNamespace(__name__="channels.altadefinizioneclick", __file__="altadefinizioneclick.py")
+    errors = []
+    monkeypatch.setattr(news.scrapertools, "safe_import", lambda pkg, ch: fake_mod)
+    monkeypatch.setattr(news.logger, "error", lambda msg="", *a, **kw: errors.append(str(msg)))
+
+    news.get_newest("altadefinizioneclick", "peliculas")
+    assert errors == []
+
+
+def test_news_novedades_closes_progress_in_finally_and_uses_wait_for_abort(monkeypatch):
+    """news.novedades must always close DialogProgress (even with 0 active channels or errors) and use waitForAbort."""
+    from specials import news
+
+    created = []
+    wait_calls = []
+
+    class _TrackingProgress(xbmcgui.DialogProgress):
+        def __init__(self):
+            super().__init__()
+            created.append(self)
+
+    monkeypatch.setattr(xbmcgui, "DialogProgress", _TrackingProgress)
+    monkeypatch.setattr(xbmc.Monitor, "waitForAbort", lambda self, t=0: (wait_calls.append(t), len(wait_calls) >= 2)[1])
+    monkeypatch.setattr(news, "get_channels_list", lambda: ({"peliculas": []}, False))
+    monkeypatch.setattr(news.platformtools, "dialog_ok", lambda *a, **kw: True)
+    monkeypatch.setattr(news.config, "get_setting", lambda k, ch="", default=None: True if k == "multithread" else False)
+    monkeypatch.setattr(
+        news.config,
+        "get_localized_string",
+        lambda code: "%s/%s" if code in (60521, 60522) else ("%s" if code in (60520, 30994) else str(code)),
+    )
+
+    # Case 1: 0 active channels (else branch leaked DialogProgress before fix)
+    news.novedades(Item(channel="news", extra="peliculas", category="Film"))
+    assert len(created) == 1
+    assert created[0].closed is True
+
+    # Case 2: active channel + multithread wait uses waitForAbort instead of time.sleep
+    created.clear()
+    wait_calls.clear()
+    monkeypatch.setattr(news, "get_channels_list", lambda: ({"peliculas": [("chan1", "Chan 1")]}, True))
+    monkeypatch.setattr(news, "get_newest", lambda cid, cat: None)
+    news.novedades(Item(channel="news", extra="peliculas", category="Film"))
+    assert len(created) == 1
+    assert created[0].closed is True
+    assert len(wait_calls) >= 1
+
+
+def test_tmdb_search_no_results_logs_debug_not_error(monkeypatch):
+    """Tmdb.__search returning 0 results is normal and must log via debug, not flood kodi.log with ERROR."""
+    from core import tmdb
+
+    errors = []
+    debugs = []
+    monkeypatch.setattr(tmdb.Tmdb, "filling_dic_genres", classmethod(lambda cls, *a, **kw: None))
+    monkeypatch.setattr(tmdb.Tmdb, "get_json", staticmethod(lambda url, cache=True: {"results": [], "total_results": 0, "total_pages": 0}))
+    monkeypatch.setattr(tmdb.logger, "error", lambda msg="", *a, **kw: errors.append(str(msg)))
+    monkeypatch.setattr(tmdb.logger, "debug", lambda msg="", *a, **kw: debugs.append(str(msg)))
+
+    obj = tmdb.Tmdb(searched_text="Segreti di stato", search_type="tv", search_language="it")
+    assert obj.results == []
+    assert not any("gave no results" in e for e in errors)
+    assert any("gave no results" in d for d in debugs)

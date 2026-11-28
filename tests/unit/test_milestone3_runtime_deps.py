@@ -399,3 +399,79 @@ def test_specials_downloads_hls_returns_canceled_and_blocks_traversal(monkeypatc
     )
     downloads.write_json(item2)
     assert os.path.commonpath([str(list_root), os.path.abspath(item2.path)]) == str(list_root)
+
+
+def test_cloudscraper_403_auto_refresh_does_not_deadlock(monkeypatch):
+    """Reproduces MINIX U9-H infinite hang: CloudScraper 403 retry self-deadlocks on current_concurrent_requests."""
+    import threading
+    from core import js_runtime
+    from lib import cloudscraper
+
+    scraper = cloudscraper.create_scraper(
+        interpreter="native",
+        auto_refresh_on_403=True,
+        max_403_retries=1,
+        min_request_interval=0,
+        enable_stealth=False,
+    )
+
+    class _Resp:
+        def __init__(self, code):
+            self.status_code = code
+            self.is_redirect = False
+            self.headers = {}
+            self.text = "Forbidden"
+            self.content = b"Forbidden"
+
+    calls = []
+
+    def _fake_perform(method, url, *args, **kwargs):
+        calls.append(url)
+        return _Resp(403 if len(calls) == 1 else 200)
+
+    monkeypatch.setattr(scraper, "perform_request", _fake_perform)
+    monkeypatch.setattr(scraper, "_refresh_session", lambda url: True)
+
+    box = {}
+
+    def _run():
+        box["resp"] = scraper.get("https://v.vidxgo.co/t/46000907", timeout=(4, 5))
+
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    th.join(timeout=1.5)
+
+    assert not th.is_alive(), "CloudScraper self-deadlocked on 403 auto_refresh_on_403!"
+    assert box["resp"].status_code == 200
+    assert js_runtime.create_cloudscraper_session().auto_refresh_on_403 is False
+
+
+def test_vidxgo_resolve_bounded_and_uses_tuple_timeout(monkeypatch):
+    """_vidxgo_resolve must use tuple timeouts and stop within bounded deadline on CF 403 sweep."""
+    import time
+    from servers import vidxgo
+
+    seen_timeouts = []
+    fake_clock = [0.0]
+
+    class _FakeResp:
+        status_code = 403
+        headers = {"cf-mitigated": "challenge"}
+        text = "Just a moment... cloudflare"
+
+    class _FakeSession:
+        def get(self, url, headers=None, timeout=None):
+            seen_timeouts.append(timeout)
+            fake_clock[0] += 6.0  # simulate slow 6s per attempt
+            return _FakeResp()
+
+    monkeypatch.setattr(vidxgo, "_tls_cache_load", lambda: None)
+    monkeypatch.setattr(vidxgo, "_build_vidxgo_session", lambda cand: _FakeSession())
+    monkeypatch.setattr(time, "monotonic", lambda: fake_clock[0])
+
+    r, u, s = vidxgo._vidxgo_resolve(["https://v.vidxgo.co/t/46000907"], {})
+
+    assert r is None
+    assert seen_timeouts and all(isinstance(t, tuple) and len(t) == 2 for t in seen_timeouts)
+    # 15s budget -> stops before sweeping all 5 candidates at 6s each (<= 3 calls)
+    assert len(seen_timeouts) <= 3
