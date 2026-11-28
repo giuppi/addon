@@ -1,8 +1,20 @@
 # STATE.md — Stato Sessione & Roadmap
 
-- **Ultimo aggiornamento**: 2026-11-28 (Fase 0 — Audit & Governance completata)
-- **Stato attuale**: Presa in carico completata. Zero file Python applicativi modificati. Governance documentale creata (`AGENTS.md`, `GEMINI.md`, `.agent/rules/00-core-governance.md`, `docs/specs/*.md`).
-- **Blocco attesa**: In attesa approvazione esplicita dell'utente prima di avviare la Milestone 1.
+- **Ultimo aggiornamento**: 2026-11-28 (Milestone 1 — Anti-Freeze Rete completata)
+- **Stato attuale**: Completata Milestone 1 (stub Kodi headless in `tests/`, test `pytest` TDD Red→Green su `core/httptools.py`, timeout `(connect, read)` di default, max redirect `5` con loop check, circuit breaker per `(host, service_type)` con cooldown configurabile).
+- **Blocco attesa**: Nessuno. Pronto per Milestone 2.
+
+## File Modificati / Creati (Milestone 1)
+- `tests/stubs/__init__.py`, `tests/stubs/kodi_stubs.py`: stub headless stdlib per `xbmc`, `xbmcaddon`, `xbmcgui`, `xbmcplugin`, `xbmcvfs`.
+- `tests/conftest.py`: path hygiene (`lib/` appeso, non `insert(0)`) + autouse reset circuit breaker.
+- `tests/unit/__init__.py`, `tests/unit/test_httptools.py`: 9 unit test offline (timeout `0`/`None` & hang, redirect loop GET/POST, 503 ripetuti & recovery/re-open circuit breaker, cookie lock safety).
+- `core/httptools.py`: `_normalize_timeout` (`(connect, read)` >= 1s, default 5s), `_normalize_max_redirects` (default 5 + cycle check POST), `_DomainCircuitBreaker` (N=3 in 60s, cooldown default 120s configurabile via `cb_cooldown`), `with cookies_lock:`, chiusura file handle.
+- `docs/specs/CONTRACTS.md`: aggiornato contratto timeout tupla `(connect, read)`, `max_redirects=5` e circuit breaker.
+
+## Risultati Verifica (Milestone 1)
+- `python -m pytest tests/unit -v`: **9 passed** in 0.46s (Python 3.14.10).
+- `python -m ruff check --select E9,F,E722,B core/httptools.py tests/conftest.py tests/stubs/ tests/unit/`: **All checks passed!**.
+- `python -m py_compile core/httptools.py tests/conftest.py tests/stubs/kodi_stubs.py tests/unit/test_httptools.py`: **OK (exit 0)**.
 
 ## Top 5 Azioni Più Urgentemente Validate (Evidenze Reali)
 
@@ -17,8 +29,7 @@
 5. **[P1 — Security Hardening] Sanitizzazione path download, rimozione `eval`/`exec` core e scrubbing log**
    - *Evidenze*: `core/downloadtools.py:80,89` ha `return s` dentro il `for` loop (non rimuove `/:*?"<>|`); `core/filetools.py:61` e `specials/downloads.py:1032` consentono `/` e `..`; `core/downloader.py:355` e `specials/tvmoviedb.py:2840` usano `eval()`; `core/httptools.py:493,507-508` logga cookie e header sensibili in chiaro.
 
-## Prossimo Task Esatto — Milestone 1 (Fondamenta Test & Compatibilità Python 3.11/3.12+)
-1. Creare stub Kodi headless (`tests/stubs/kodi_stubs.py`) + configurazione `pytest` (`tests/unit/`).
-2. Scrivere test unitari (Red) per: import/path precedence (`lib/reprlib` non deve oscurare stdlib), lazy/safe fallback `js2py`, `Item` roundtrip.
-3. Applicare fix minimo su `default.py`, `service.py`, `contextmenu.py`, `platformcode/contextmenu/tvshow_options.py` (`sys.path.append` invece di `insert(0, ...)`) e isolamento `js2py` (`lib/cloudscraper` / `servers/`).
-4. Aggiungere configurazione `ruff` + workflow CI PR (`tests/unit` su Python 3.9, 3.11, 3.12).
+## Prossimo Step — Milestone 2 (Path Hygiene `lib/`, DNS TTL & Timeout Callers)
+1. Applicare `sys.path.append(librerias)` su `default.py`, `service.py`, `contextmenu.py`, `platformcode/contextmenu/tvshow_options.py` + test import su Python 3.11/3.12+.
+2. Fix `core/resolverdns.py` (`current_date` dinamico in `_resolve()`, `try...finally` su `conn.close()`) e aggiungere `timeout` esplicito ai caller HTTP diretti (`core/tvdb.py`, `core/downloader.py`, `core/downloadtools.py`, `core/support.py`, `platformcode/checkhost.py`, `platformcode/updater.py`).
+3. Isolare `js2py` (`lib/cloudscraper`, `servers/doodstream.py`, `servers/streamtape.py`, `servers/mystream.py`) e aggiungere `ruff.toml` + workflow CI PR (`tests/unit`).

@@ -28,14 +28,15 @@ Qualsiasi modifica a `core/`, `platformcode/`, `channels/`, `servers/`, `special
   - `json: dict` (JSON parsato o `{}` se non valido)
   - `headers: dict` (response headers)
   - `cookies: RequestsCookieJar`
-- **Policy Timeout (Target congelato)**:
-  - Default connect/read timeout: `> 0` sempre obbligatorio. `httptools_timeout == 0` NON deve più tradursi in `timeout=None` senza esplicito opt-in di download streaming; valore minimo clamped: `1s`, default `5s`, massimo consigliato per UI `15s`.
+- **Policy Timeout & Redirect (Target congelato)**:
+  - Default connect/read timeout: `> 0` sempre obbligatorio come tupla `(connect, read)`. `httptools_timeout == 0`, `timeout=0` o `timeout=None` NON devono tradursi in `timeout=None`; valore minimo clamped: `1s`, default `5s` -> `(5, 5)`, connect capped a `5s` su timeout scalari maggiori (es. `10` -> `(5, 10)`), massimo consigliato per UI `15s`.
+  - Max redirect: `max_redirects` limitato a default `5` (configurabile via `opt['max_redirects']`) per `GET`/`HEAD`/`POST`, con rilevamento loop e fallimento esplicito (`success=False`, `code=0`) al superamento.
   - Nessuna chiamata `requests.*` o `urllib.request.urlopen` diretta in `core/`, `platformcode/`, `specials/` senza parametro `timeout` esplicito.
-- **Policy Circuit Breaker (Target Milestone 2/3)**:
-  - Chiave: `(host, service_type)`.
-  - Soglia apertura: `N = 3` failure consecutivi di rete/timeout o HTTP `5xx`/`429` entro finestra mobile `60s`.
-  - Stato `OPEN`: cooldown `120s`, fallimento rapido (`success=False`, `code=0`, senza attendere timeout).
-  - Stato `HALF-OPEN`: 1 sonda ammessa allo scadere del cooldown; successo chiude il circuito, fallimento riapre per `120s`.
+- **Policy Circuit Breaker (Target Milestone 1/2/3)**:
+  - Chiave: `(host, service_type)` (in `httptools` default `service_type='http'`).
+  - Soglia apertura: `N = 3` failure consecutivi di rete/timeout/redirect o HTTP `5xx`/`429` entro finestra mobile `60s`.
+  - Stato `OPEN`: cooldown configurabile (default `120s`), fallimento rapido (`success=False`, `code=0`, `error='E_CIRCUIT_OPEN: ...'`, senza attendere timeout).
+  - Stato `HALF-OPEN`: 1 sonda ammessa allo scadere del cooldown; successo chiude il circuito, fallimento riapre per il cooldown configurato.
 
 ## 3. Contratto Canali (`channels/<name>.py` + `<name>.json`)
 - **Metadata JSON (`channels/<name>.json`)**: richiede `id`, `name`, `active` (bool), `language` (list), `categories` (list). Opzionali: `tiny` (bool), `include_in_global_search` (bool), `settings` (list), `not_active`, `default_off`.
