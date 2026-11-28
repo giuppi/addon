@@ -352,3 +352,221 @@ def test_platformtools_render_items_caps_max_workers(monkeypatch):
 
     assert len(captured_max_workers) == 1
     assert captured_max_workers[0] is not None and 1 <= captured_max_workers[0] <= 8
+
+
+class _KodiControlList:
+    """Kodi ControlList stub matching C++ bounds behavior (RuntimeError on out of range)."""
+
+    def __init__(self, async_lag=False):
+        self._items = []
+        self._selected = 0
+        self._async_lag = async_lag
+
+    def addItems(self, items):
+        if not self._async_lag:
+            self._items.extend(items)
+
+    def reset(self):
+        self._items = []
+
+    def size(self):
+        return len(self._items)
+
+    def getListItem(self, idx):
+        if idx < 0 or idx >= len(self._items):
+            raise RuntimeError("Index out of range")
+        return self._items[idx]
+
+    def getSelectedPosition(self):
+        return self._selected if self._items else -1
+
+    def selectItem(self, pos):
+        self._selected = pos
+
+    def isVisible(self):
+        return True
+
+
+def _make_search_window_for_test(monkeypatch, mode="search", async_lag=False):
+    win = globalsearch.SearchWindow()
+    win.exit = False
+    win.item = Item(channel="globalsearch", mode=mode, text="Fall 2")
+    win.channels = []
+    win.results = {}
+    win.searchActions = ["a1"]
+    win.moduleDict = {"chan1": object(), "chan2": object()}
+    win.count = 1
+    win.time = time.time()
+    win.thActions = types.SimpleNamespace(is_alive=lambda: False)
+    win.CHANNELS = _KodiControlList(async_lag=async_lag)
+    win.RESULTS = _KodiControlList(async_lag=False)
+    win.LOADING = types.SimpleNamespace(setVisible=lambda *a: None)
+    win.PROGRESS = types.SimpleNamespace(setVisible=lambda *a: None, setPercent=lambda *a: None)
+    win.COUNT = types.SimpleNamespace(setText=lambda *a: None)
+    win.NORESULTS = types.SimpleNamespace(setVisible=lambda *a: None)
+    win.setFocusId = lambda *a: None
+    win.makeItem = lambda url: xbmcgui.ListItem(url)
+    monkeypatch.setattr(
+        globalsearch.channeltools,
+        "get_channel_parameters",
+        lambda ch: {"title": f"Title_{ch}", "thumbnail": f"{ch}.png"},
+    )
+    return win
+
+
+def test_globalsearch_timer_does_not_corrupt_channels_and_raise_index_error(monkeypatch):
+    """Reproduces Android TV kodi.log RuntimeError: Index out of range at globalsearch.update."""
+    win = _make_search_window_for_test(monkeypatch, mode="search", async_lag=False)
+    monkeypatch.setattr(xbmc.Monitor, "waitForAbort", lambda self, t=0: True)
+
+    valid_it = Item(channel="chan1", title="Fall 2", action="findvideos", verified=1)
+    win.update("chan1", [valid_it], [])
+    assert win.results.get("valid") == 0
+    assert len(win.channels) == 1
+
+    # timer() observes percent==100 while futures are still draining into update()
+    win.timer()
+
+    late_it = Item(channel="chan2", title="Fall 2 (2026)", action="findvideos")
+    # Must NOT raise RuntimeError: Index out of range
+    win.update("chan2", [], [late_it])
+
+    assert len(win.channels) == 2
+    assert win.CHANNELS.size() == 2
+
+
+def test_globalsearch_update_safe_when_controllist_has_async_lag(monkeypatch):
+    """Ensure update() never relies on ControlList.getListItem() after reset()/addItems()."""
+    win = _make_search_window_for_test(monkeypatch, mode="all", async_lag=True)
+
+    it1 = Item(channel="chan1", title="Movie 1", action="findvideos")
+    it2 = Item(channel="chan1", title="Movie 2", action="findvideos")
+
+    win.update("chan1", [], [it1])
+    win.update("chan1", [], [it2])
+
+    assert len(win.channels) == 1
+    assert win.channels[0].getProperty("results") == "2"
+
+
+def test_launcher_show_once_persists_flag_before_wizard_and_prevents_reentry(monkeypatch):
+    """showOnce() must set show_once=True before modal dialogs and not loop on empty settings.xml."""
+    monkeypatch.setattr(config, "get_all_settings_addon", lambda: {})
+    config.set_setting("show_once", False)
+
+    ask_calls = []
+
+    def _fake_ask(silent=False):
+        # Flag must already be persisted while modal wizard is open (prevents concurrent re-entry)
+        assert config.get_setting("show_once") is True
+        ask_calls.append(silent)
+
+    monkeypatch.setattr(xbmc_videolibrary, "ask_set_content", _fake_ask)
+
+    launcher.showOnce()
+    # Second invocation (e.g. concurrent widget/menu) must be a no-op
+    if not config.get_setting("show_once"):
+        launcher.showOnce()
+
+    assert config.get_setting("show_once") is True
+    assert len(ask_calls) <= 1
+
+    # Now simulate non-empty settings.xml with show_once still False: ask_set_content runs once
+    config.set_setting("show_once", False)
+    monkeypatch.setattr(config, "get_all_settings_addon", lambda: {"tmdb_active": True})
+    ask_calls.clear()
+    launcher.showOnce()
+    if not config.get_setting("show_once"):
+        launcher.showOnce()
+
+    assert config.get_setting("show_once") is True
+    assert ask_calls == [False]
+
+
+def test_xbmc_videolibrary_set_content_handles_missing_scraper_settings_xml(monkeypatch, tmp_path):
+    """set_content() must not fail with error 80024 when Kodi 20-22 scraper settings.xml does not exist."""
+    import json
+
+    fake_rpc = json.dumps({
+        "result": {
+            "addons": [
+                {"addonid": "metadata.themoviedb.org.python", "name": "TMDb Movies"},
+            ]
+        }
+    })
+    monkeypatch.setattr(xbmc, "executeJSONRPC", lambda *a, **kw: fake_rpc)
+    monkeypatch.setattr(xbmc, "executebuiltin", lambda *a, **kw: None)
+
+    executed_sql = []
+
+    def _fake_sql(sql):
+        executed_sql.append(sql)
+        if sql.startswith("SELECT MAX(idPath)"):
+            return 1, [(10,)]
+        if sql.startswith("SELECT idPath, strPath"):
+            return 1, [(5, str(tmp_path) + "/")]
+        if sql.startswith("SELECT idPath FROM path"):
+            return 0, []
+        return 1, []
+
+    monkeypatch.setattr(xbmc_videolibrary, "execute_sql_kodi", _fake_sql)
+    monkeypatch.setattr(config, "get_setting", lambda k, *a, **kw: str(tmp_path) if k == "videolibrarypath" else "Film")
+    monkeypatch.setattr(config, "translate_path", lambda p: str(tmp_path / "nonexistent_scraper_settings.xml") if "addon_data" in p else p)
+
+    ok = xbmc_videolibrary.set_content("movie", silent=True, custom=False)
+
+    assert ok is True
+    assert any("INSERT INTO path" in s for s in executed_sql)
+
+
+def test_updater_background_does_not_overwrite_local_build_when_hash_unknown(monkeypatch):
+    """updater.check(background=True) must never wipe a local/UAT build with master.zip."""
+    from platformcode import updater
+
+    monkeypatch.setattr(config, "get_setting", lambda k, *a, **kw: True if k == "addon_update_enabled" else False)
+    monkeypatch.setattr(updater, "loadCommits", lambda page=1: [{"sha": "deadbeef" * 5, "commit": {"tree": {"sha": "0000" * 10}}}])
+    monkeypatch.setattr(updater.githash, "tree_hash", lambda d: types.SimpleNamespace(hexdigest=lambda: "1111" * 10))
+    monkeypatch.setattr(xbmc.Monitor, "waitForAbort", lambda self, t=0: True)
+
+    zip_calls = []
+    monkeypatch.setattr(updater, "updateFromZip", lambda *a, **kw: zip_calls.append(1) or "deadbeef")
+
+    # Point trackingFile to a non-existent temp path
+    monkeypatch.setattr(updater, "addonDir", str(config.get_data_path()))
+
+    updated, reload_needed = updater.check(background=True)
+
+    assert zip_calls == []
+    assert updated is False
+    assert reload_needed is False
+
+
+def test_service_schedule_updater_and_settings_changed_handle_none_timer(monkeypatch):
+    """Reproduces Android TV kodi.log TypeError when addon_update_timer or everyday_delay is None."""
+    monkeypatch.setattr(service, "needsReload", False)
+    monkeypatch.setattr(service, "updaterCheck", lambda: None)
+    monkeypatch.setattr(service, "get_ua_list", lambda: None)
+    monkeypatch.setattr(service.schedule, "clear", lambda *a, **kw: None)
+    monkeypatch.setattr(config, "dev_mode", lambda: False)
+    monkeypatch.setattr(config, "get_all_settings_addon", lambda: {"show_once": True, "addon_update_timer": 2})
+
+    orig_get_setting = config.get_setting
+
+    def _fake_get_setting(name, channel="", server="", default=None):
+        if name in ("addon_update_timer", "everyday_delay"):
+            return None
+        if name == "update_wait" and channel == "videolibrary":
+            return 0
+        if name == "update" and channel == "videolibrary":
+            return 2
+        return orig_get_setting(name, channel=channel, server=server, default=default)
+
+    monkeypatch.setattr(config, "get_setting", _fake_get_setting)
+
+    mon = service.AddonMonitor()
+    assert mon.updaterPeriod == 1
+
+    # Trigger onSettingsChanged with addon_update_timer changing and everyday_delay=None
+    mon.settings_pre = {"show_once": True, "addon_update_timer": None}
+    mon.onSettingsChanged()
+    assert mon.updaterPeriod == 1

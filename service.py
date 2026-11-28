@@ -340,6 +340,14 @@ def join_threads(timeout=5.0):
             logger.error(traceback.format_exc())
 
 
+def _safe_int(val, default=0, minimum=0):
+    try:
+        parsed = int(val) if val is not None else default
+    except (ValueError, TypeError):
+        parsed = default
+    return max(minimum, parsed)
+
+
 class AddonMonitor(xbmc.Monitor):
     def __init__(self):
         super(AddonMonitor, self).__init__()
@@ -400,7 +408,7 @@ class AddonMonitor(xbmc.Monitor):
                 schedule.clear('updater')
                 self.scheduleUpdater()
 
-            if self.update_setting != config.get_setting("update", "videolibrary") or self.update_hour != config.get_setting("everyday_delay", "videolibrary") * 4:
+            if self.update_setting != config.get_setting("update", "videolibrary") or self.update_hour != _safe_int(config.get_setting("everyday_delay", "videolibrary"), default=0) * 4:
                 schedule.clear('videolibrary')
                 self.scheduleVideolibrary()
 
@@ -445,7 +453,7 @@ class AddonMonitor(xbmc.Monitor):
     def scheduleUpdater(self):
         if not config.dev_mode():
             updaterCheck()
-            self.updaterPeriod = config.get_setting('addon_update_timer')
+            self.updaterPeriod = _safe_int(config.get_setting('addon_update_timer'), default=1, minimum=1)
             schedule.every(self.updaterPeriod).hours.do(updaterCheck).tag('updater')
             logger.debug('scheduled updater every ' + str(self.updaterPeriod) + ' hours')
 
@@ -457,8 +465,7 @@ class AddonMonitor(xbmc.Monitor):
         self.update_setting = config.get_setting("update", "videolibrary")
         # 2 = Daily, 3 = When Kodi starts and daily, 5 = Each time you start Kodi and daily
         if self.update_setting in [2, 3, 5]:
-            delay = config.get_setting("everyday_delay", "videolibrary") or 0
-            self.update_hour = int(delay) * 4
+            self.update_hour = _safe_int(config.get_setting("everyday_delay", "videolibrary"), default=0) * 4
             schedule.every().day.at(str(self.update_hour).zfill(2) + ':00').do(run_threaded, check_for_update, (False,)).tag('videolibrary')
             logger.debug('scheduled videolibrary at ' + str(self.update_hour).zfill(2) + ':00')
 

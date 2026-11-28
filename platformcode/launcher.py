@@ -3,7 +3,7 @@
 # XBMC Launcher (xbmc / kodi)
 # ------------------------------------------------------------
 
-import sys, xbmc
+import sys, threading, xbmc
 from core.item import Item
 from core import filetools
 from platformcode import config, logger, platformtools
@@ -287,20 +287,27 @@ def makeItem():
     return item
 
 
+_show_once_lock = threading.Lock()
+
+
 def showOnce():
-    if not config.get_all_settings_addon():
-        logger.error('corrupted settings.xml!!')
-        settings_xml = filetools.join(config.get_data_path(), 'settings.xml')
-        settings_bak = filetools.join(config.get_data_path(), 'settings.bak')
-        if filetools.exists(settings_bak):
-            filetools.copy(settings_bak, settings_xml, True)
-            logger.info('restored settings.xml from backup')
+    with _show_once_lock:
+        if config.get_setting('show_once'):
+            return
+        if not config.get_all_settings_addon():
+            logger.error('corrupted settings.xml!!')
+            settings_xml = filetools.join(config.get_data_path(), 'settings.xml')
+            settings_bak = filetools.join(config.get_data_path(), 'settings.bak')
+            if filetools.exists(settings_bak):
+                filetools.copy(settings_bak, settings_xml, True)
+                logger.info('restored settings.xml from backup')
+            else:
+                filetools.write(settings_xml, '<settings version="2">\n</settings>')  # resetted settings
+            config.set_setting('show_once', True)
         else:
-            filetools.write(settings_xml, '<settings version="2">\n</settings>')  # resetted settings
-    else:
-        from platformcode import xbmc_videolibrary
-        xbmc_videolibrary.ask_set_content(silent=False)
-        config.set_setting('show_once', True)
+            config.set_setting('show_once', True)
+            from platformcode import xbmc_videolibrary
+            xbmc_videolibrary.ask_set_content(silent=False)
 
 
 def play(item):

@@ -65,7 +65,7 @@ Qualsiasi modifica a `core/`, `platformcode/`, `channels/`, `servers/`, `special
 
 ## 6. Contratto Zero Freeze UI & Background (Milestone 2: `service.py`, `platformcode/`, Ricerca Globale)
 - **Lifecycle `service.py` & `xbmc.Monitor`**:
-  - `AddonMonitor.__init__()` chiama `super(AddonMonitor, self).__init__()` in testa; eventuali attese di avvio (`update_wait`) usano `self.waitForAbort(wait / 1000.0)` invece di `xbmc.sleep()`, interrompendo immediatamente se `abortRequested()` è `True`.
+  - `AddonMonitor.__init__()` chiama `super(AddonMonitor, self).__init__()` in testa; eventuali attese di avvio (`update_wait`) usano `self.waitForAbort(wait / 1000.0)` invece di `xbmc.sleep()`, interrompendo immediatamente se `abortRequested()` è `True`. `scheduleUpdater()` e `onSettingsChanged()` applicano fallback numerici sicuri (`addon_update_timer` default `1`, `everyday_delay` default `0`) quando `config.get_setting()` restituisce `None` o valori non validi.
   - Il loop di servizio (`run_service(monitor=...)`) controlla `monitor.abortRequested()` prima di ogni iterazione e usa `monitor.waitForAbort(1)`, uscendo immediatamente su abort con `join_threads(timeout=...)` limitato e `db.close()`.
   - I loop di attesa/polling in `platformcode/` e ricerca globale usano un'unica istanza `xbmc.Monitor()` e `monitor.waitForAbort(seconds)` invece di `time.sleep()`/`xbmc.sleep()`.
 - **Ciclo di Vita `DialogProgress` / `DialogProgressBG`**:
@@ -74,7 +74,10 @@ Qualsiasi modifica a `core/`, `platformcode/`, `channels/`, `servers/`, `special
 - **Limite Worker Concorrenti & Lock Safety**:
   - `set_workers()` in `specials/search.py` e `specials/globalsearch.py` non restituisce mai `None` né valori illimitati: `MAX_SEARCH_WORKERS = 8`; se `thread_number` è assente o `<= 0` usa `min(8, (os.cpu_count() or 2) + 2)`, altrimenti `min(8, max(1, int(thread_number)))`.
   - Tutti i `ThreadPoolExecutor` in `platformcode/` usano `max_workers` esplicito e limitato (`<= 8`).
-  - `specials/globalsearch.py`: `getActions()` non esegue busy-wait (usa `threading.Condition`), e `update_lock` è sempre acquisito con `with update_lock:` (nessun deadlock su `self.exit`).
+  - `specials/globalsearch.py`: `getActions()` non esegue busy-wait (usa `threading.Condition`), e `update_lock` è sempre acquisito con `with update_lock:` (nessun deadlock su `self.exit`). `timer()` non svuota `self.channels` mentre `search()` o la UI sono attivi; `update()`, `onAction()` e `onClick()` leggono e aggiornano i `ListItem` dal backing array `self.channels` con controllo di bounds (`0 <= idx < len(self.channels)`) senza fare affidamento su `self.CHANNELS.getListItem()` dopo `reset()`/`addItems()`.
+  - `platformcode/launcher.py` (`showOnce()`): protetto da `_show_once_lock`; imposta `show_once=True` **prima** di invocare `ask_set_content(silent=False)` e anche dopo il ripristino di `settings.xml` vuoto/corrotto per evitare prompt ripetuti da chiamate concorrenti.
+  - `platformcode/xbmc_videolibrary.py` (`set_content()`): seleziona lo scraper disponibile in modo sicuro (fallback su lista/dialog senza `ValueError`) e tratta `addon_data/<scraper>/settings.xml` assente su Kodi 20–22 come `strSettings=""` invece di fallire con errore `80024`.
+  - `platformcode/updater.py` & `resources/settings.xml`: `addon_update_enabled` ha default `"false"`; `updater.check(background=True)` usa `timeout` esplicito su `urlopen` e, se `calcCurrHash(background=True)` non trova il commit su `master` (build locale/UAT), non sovrascrive l'addon con `updateFromZip()`.
 
 ## 7. Contratto Runtime, Compatibilità Kodi 20–22 & HLS (Milestone 3)
 - **Wrapper `js2py` & `cloudscraper` (`core/js_runtime.py`)**:

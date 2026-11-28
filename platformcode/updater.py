@@ -37,7 +37,7 @@ def loadCommits(page=1):
     # riprova ogni secondo finchè non riesce (ad esempio per mancanza di connessione)
     for n in range(10):
         try:
-            commitsLink = urllib.urlopen(apiLink).read()
+            commitsLink = urllib.urlopen(apiLink, timeout=10).read()
             ret = json.loads(commitsLink)
             break
         except Exception:
@@ -62,8 +62,9 @@ def check(background=False):
 
     try:
         localCommitFile = open(os.path.join(addonDir, trackingFile), 'r+')
-    except:
-        calcCurrHash()
+    except Exception:
+        if not calcCurrHash(background=background):
+            return False, False
         localCommitFile = open(os.path.join(addonDir, trackingFile), 'r+')
     localCommitSha = localCommitFile.read()
     localCommitSha = localCommitSha.replace('\n', '') # da testare
@@ -79,15 +80,14 @@ def check(background=False):
     else:
         # evitiamo che dia errore perchè il file è già in uso
         localCommitFile.close()
-        calcCurrHash()
-        return True, False
+        return calcCurrHash(background=background), False
 
     if pos > 0:
         changelog = ''
         poFilesChanged = False
         try:
             for c in reversed(commits[:pos]):
-                commit = urllib.urlopen(c['url']).read()
+                commit = urllib.urlopen(c['url'], timeout=10).read()
                 commitJson = json.loads(commit)
                 # evitiamo di applicare i merge commit
                 if 'Merge' in commitJson['commit']['message']:
@@ -176,10 +176,12 @@ def check(background=False):
     return updated, serviceChanged
 
 
-def calcCurrHash():
+def calcCurrHash(background=False):
     treeHash = githash.tree_hash(addonDir).hexdigest()
     logger.info('tree hash: ' + treeHash)
     commits = loadCommits()
+    if not commits:
+        return False
     lastCommitSha = commits[0]['sha']
     page = 1
     while commits and page <= maxPage:
@@ -196,14 +198,20 @@ def calcCurrHash():
             commits = loadCommits(page)
 
         if found:
-            break
+            return True
     else:
+        if background:
+            logger.info('Build locale/custom non presente su master: aggiornamento automatico saltato')
+            return False
         logger.info('Non sono riuscito a trovare il commit attuale, scarico lo zip')
         hash = updateFromZip()
+        if not hash:
+            return False
         # se ha scaricato lo zip si trova di sicuro all'ultimo commit
         localCommitFile = open(os.path.join(config.translate_path("special://home/addons/"), 'plugin.video.s4me', trackingFile), 'w')
         localCommitFile.write(hash if hash else lastCommitSha)
         localCommitFile.close()
+        return True
 
 
 def getSha(path):

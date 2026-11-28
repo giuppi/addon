@@ -628,13 +628,14 @@ def set_content(content_type, silent=False, custom=False):
         scraper.append(r['name'])
         values.append(r['addonid'])
     if not custom:
-        if content_type == 'movie':
-            if PY3:
-                seleccion = values.index('metadata.themoviedb.org.python')
-            else:
-                seleccion = values.index('metadata.themoviedb.org')
-        else:
-            seleccion = values.index('metadata.tvshows.themoviedb.org.python')
+        preferred = (
+            ('metadata.themoviedb.org.python', 'metadata.themoviedb.org')
+            if content_type == 'movie'
+            else ('metadata.tvshows.themoviedb.org.python', 'metadata.tvshows.themoviedb.org')
+        )
+        seleccion = next((values.index(s) for s in preferred if s in values), -1)
+        if seleccion == -1 and scraper:
+            seleccion = platformtools.dialog_select(config.get_localized_string(70094 if content_type == 'movie' else 70107), scraper)
     else:
         seleccion = platformtools.dialog_select(config.get_localized_string(70094 if content_type == 'movie' else 70107), scraper)
 
@@ -696,36 +697,26 @@ def set_content(content_type, silent=False, custom=False):
         continuar = False
 
         # We set strContent, strScraper, scanRecursive and strSettings
-        if content_type == 'movie':
-            strContent = 'movies'
-            scanRecursive = 2147483647
-            strScraper = values[seleccion]
-            path_settings = config.translate_path("special://profile/addon_data/{}/settings.xml".format(strScraper))
-            if not os.path.exists(path_settings):
-                logger.debug("%s: %s" % (content_type, path_settings + " doesn't exist"))
-                return continuar
-            settings_data = filetools.read(path_settings)
-            strSettings = ' '.join(settings_data.split()).replace("> <", "><")
-            strSettings = strSettings.replace("\"","\'")
-            strActualizar = "Do you want to set this Scraper in Spanish as the default option for movies?"
-            if not videolibrarypath.endswith(sep):
-                videolibrarypath += sep
-            strPath = videolibrarypath + config.get_setting("folder_movies") + sep
+        is_movie = (content_type == 'movie')
+        strContent = 'movies' if is_movie else 'tvshows'
+        scanRecursive = 2147483647 if is_movie else 0
+        strScraper = values[seleccion]
+        path_settings = config.translate_path("special://profile/addon_data/{}/settings.xml".format(strScraper))
+        if os.path.exists(path_settings):
+            settings_data = filetools.read(path_settings) or ""
+            strSettings = ' '.join(settings_data.split()).replace("> <", "><").replace("\"", "'")
         else:
-            strContent = 'tvshows'
-            scanRecursive = 0
-            strScraper = values[seleccion]
-            path_settings = config.translate_path("special://profile/addon_data/{}/settings.xml".format(strScraper))
-            if not os.path.exists(path_settings):
-                logger.debug("%s: %s" % (content_type, path_settings + " doesn't exist"))
-                return continuar
-            settings_data = filetools.read(path_settings)
-            strSettings = ' '.join(settings_data.split()).replace("> <", "><")
-            strSettings = strSettings.replace("\"","\'")
-            strActualizar = "Do you want to configure this Scraper in Spanish as a default option for series?"
-            if not videolibrarypath.endswith(sep):
-                videolibrarypath += sep
-            strPath = videolibrarypath + config.get_setting("folder_tvshows") + sep
+            logger.debug("%s: %s (using default scraper settings)" % (content_type, path_settings))
+            strSettings = ""
+        strActualizar = (
+            "Do you want to set this Scraper in Spanish as the default option for movies?"
+            if is_movie else
+            "Do you want to configure this Scraper in Spanish as a default option for series?"
+        )
+        if not videolibrarypath.endswith(sep):
+            videolibrarypath += sep
+        folder_key = "folder_movies" if is_movie else "folder_tvshows"
+        strPath = videolibrarypath + config.get_setting(folder_key) + sep
 
         logger.debug("%s: %s" % (content_type, strPath))
         # We check if strPath already exists in the DB to avoid duplicates
@@ -760,13 +751,16 @@ def set_content(content_type, silent=False, custom=False):
             msg_text = config.get_localized_string(60055)
 
     if not continuar:
-        heading = config.get_localized_string(70102) % content_type
+        tpl = config.get_localized_string(70102)
+        heading = tpl % content_type if "%s" in tpl else "%s %s" % (tpl, content_type)
     elif content_type == 'tvshow' and not xbmc.getCondVisibility(
             'System.HasAddon(metadata.tvshows.themoviedb.org)'):
-        heading = config.get_localized_string(70103) % content_type
+        tpl = config.get_localized_string(70103)
+        heading = tpl % content_type if "%s" in tpl else "%s %s" % (tpl, content_type)
         msg_text = config.get_localized_string(60058)
     else:
-        heading = config.get_localized_string(70103) % content_type
+        tpl = config.get_localized_string(70103)
+        heading = tpl % content_type if "%s" in tpl else "%s %s" % (tpl, content_type)
         msg_text = config.get_localized_string(70104)
 
     logger.debug("%s: %s" % (heading, msg_text))
