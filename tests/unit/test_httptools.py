@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Unit tests for headless Kodi stubs and core/httptools anti-freeze protections."""
 
+import os
 import reprlib
 import time
 
@@ -60,7 +61,9 @@ def test_kodi_stubs_and_stdlib_reprlib_not_shadowed():
     import xbmcplugin
     import xbmcvfs
 
-    assert "lib" not in reprlib.__file__.replace("\\", "/") or "Lib" in reprlib.__file__
+    repo_lib_dir = os.path.normcase(os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "lib")))
+    reprlib_path = os.path.normcase(os.path.abspath(reprlib.__file__))
+    assert not reprlib_path.startswith(repo_lib_dir + os.sep)
     assert xbmc.Monitor().abortRequested() is False
     assert xbmcaddon.Addon("plugin.video.s4me").getAddonInfo("id") == "plugin.video.s4me"
     prog = xbmcgui.DialogProgress()
