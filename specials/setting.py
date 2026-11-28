@@ -958,7 +958,7 @@ def report_send(item, description='', fatal=False):
     if filetools.exists(log_path):
         log_size_bytes = int(environment['log_size_bytes'])             # File size in Bytes
         log_size = float(environment['log_size'])                       # File size in MB
-        log_data = filetools.read(log_path)                             # File data
+        log_data = logger.sanitize_log_text(filetools.read(log_path))      # File data (scrubbed)
         if not log_data:                                                # Some mistake?
             platformtools.dialog_notification(config.get_localized_string(707427), '', 2)
             return report_menu(item)

@@ -29,6 +29,11 @@ STATUS_COLORS = {0: '', 1: '', 2: kg, 3: kr, 4: kb}
 STATUS_CODES = type("StatusCode", (), {"stoped": 0, "canceled": 1, "completed": 2, "error": 3, "downloading": 4 })
 DOWNLOAD_LIST_PATH = config.get_setting("downloadlistpath")
 DOWNLOAD_PATH = config.get_setting("downloadpath")
+
+
+def _safe_download_path(rel_path):
+    """Resolve downloadFilename safely inside DOWNLOAD_PATH."""
+    return filetools.safe_join(DOWNLOAD_PATH, rel_path)
 STATS_FILE = filetools.join(config.get_data_path(), "servers.json")
 
 FOLDER_MOVIES = config.get_setting("folder_movies")
@@ -188,8 +193,9 @@ def clean_all(item):
             if not item.contentType == "tvshow" or ( item.contentSerieName == download_item.contentSerieName and item.contentChannel == download_item.contentChannel):
                 filetools.remove(filetools.join(DOWNLOAD_LIST_PATH, File))
                 if removeFiles:
-                    filetools.remove(filetools.join(DOWNLOAD_PATH, download_item.downloadFilename))
-                    dirName = filetools.join(DOWNLOAD_PATH, filetools.dirname(download_item.downloadFilename))
+                    dl_path = _safe_download_path(download_item.downloadFilename)
+                    filetools.remove(dl_path)
+                    dirName = filetools.dirname(dl_path)
                     if len(filetools.listdir(dirName)) == 0:
                         filetools.rmdir(dirName)
 
@@ -239,10 +245,9 @@ def restart_error(item):
 
             if not item.contentType == "tvshow" or ( item.contentSerieName == download_item.contentSerieName and item.contentChannel == download_item.contentChannel):
                 if download_item.downloadStatus == STATUS_CODES.error:
-                    if filetools.isfile(
-                            filetools.join(DOWNLOAD_PATH, download_item.downloadFilename)):
-                        filetools.remove(
-                            filetools.join(DOWNLOAD_PATH, download_item.downloadFilename))
+                    dl_path = _safe_download_path(download_item.downloadFilename)
+                    if filetools.isfile(dl_path):
+                        filetools.remove(dl_path)
 
                     update_json(item.path, {"downloadStatus": STATUS_CODES.stoped, "downloadComplete": 0, "downloadProgress": 0})
 
@@ -323,7 +328,7 @@ def menu(item):
             torrent.elementum_actions('delete', item.TorrentName)
         else:
             if platformtools.dialog_yesno(config.get_localized_string(20000), config.get_localized_string(30300)):
-                filetools.remove(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
+                filetools.remove(_safe_download_path(item.downloadFilename))
 
     # Start Download
     if opciones[seleccion] == op[0]:
@@ -336,8 +341,9 @@ def menu(item):
 
     # Restart Download
     if opciones[seleccion] == op[2]:
-        if filetools.isfile(filetools.join(DOWNLOAD_PATH, item.downloadFilename)):
-            filetools.remove(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
+        dl_path = _safe_download_path(item.downloadFilename)
+        if filetools.isfile(dl_path):
+            filetools.remove(dl_path)
 
         update_json(item.path, {"downloadStatus": STATUS_CODES.stoped, "downloadComplete": 0, "downloadProgress": 0, "downloadServer": {}})
 
@@ -347,7 +353,7 @@ def menu(item):
         update_json(item.path, {"downloadStatus": STATUS_CODES.stoped})
 
     if opciones[seleccion] == op[5]:
-        path = filetools.join(DOWNLOAD_PATH, item.downloadFilename)
+        path = _safe_download_path(item.downloadFilename)
         if filetools.isdir(path):
             videos = []
             files = filetools.listdir(path)
@@ -379,7 +385,7 @@ def move_to_libray(item):
         path_title = os.path.dirname(item.downloadFilename)
         move_path = filetools.join(config.get_videolibrary_path(), FOLDER)
 
-    download_path = filetools.join(DOWNLOAD_PATH, item.downloadFilename)
+    download_path = _safe_download_path(item.downloadFilename)
     library_path = filetools.join(move_path, *filetools.split(item.downloadFilename)) 
     final_path = download_path
 

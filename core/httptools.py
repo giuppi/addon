@@ -18,9 +18,6 @@ from core.jsontools import to_utf8
 from platformcode import config, logger
 from core import scrapertools
 
-# to surpress InsecureRequestWarning
-import urllib3
-urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 # Get the addon version
 __version = config.get_addon_version()
 
@@ -671,9 +668,26 @@ def fill_fields_pre(url, opt, proxy_data, file_name):
     return info_dict
 
 
+_SENSITIVE_HEADERS = frozenset({
+    'authorization',
+    'proxy-authorization',
+    'cookie',
+    'set-cookie',
+    'px-token',
+    'x-api-key',
+})
+
+
+def _redact_header_value(header_name, value):
+    if str(header_name).lower() in _SENSITIVE_HEADERS:
+        return '[REDACTED]'
+    return value
+
+
 def fill_fields_post(info_dict, req, response, req_headers, inicio):
     try:
-        info_dict.append(('Cookies', req.cookies))
+        cookies_summary = '[REDACTED]' if getattr(req, 'cookies', None) else ''
+        info_dict.append(('Cookies', cookies_summary))
         info_dict.append(('Data Encoding', req.encoding))
         info_dict.append(('Response code', response['code']))
 
@@ -688,11 +702,11 @@ def fill_fields_post(info_dict, req, response, req_headers, inicio):
 
         info_dict.append(('Request Headers', ''))
         for header in req_headers:
-            info_dict.append(('- %s' % header, req_headers[header]))
+            info_dict.append(('- %s' % header, _redact_header_value(header, req_headers[header])))
 
         info_dict.append(('Response Headers', ''))
         for header in response['headers']:
-            info_dict.append(('- %s' % header, response['headers'][header]))
+            info_dict.append(('- %s' % header, _redact_header_value(header, response['headers'][header])))
         info_dict.append(('Finished in', time.time() - inicio))
     except Exception:
         import traceback

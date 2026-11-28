@@ -5,6 +5,7 @@ PY3 = False
 if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
 
 #from builtins import str
+from core import scrapertools
 from core.item import InfoLabels
 from platformcode import config, logger
 from platformcode import platformtools
@@ -50,10 +51,8 @@ def find_and_set_infoLabels(item):
 
     # We import the scraper
     try:
-        scraper = __import__('core.%s' % scraper_actual, fromlist=["core.%s" % scraper_actual])
-    except ImportError:
-        exec("import core." + scraper_actual + " as scraper")
-    except:
+        scraper = scrapertools.safe_import('core', scraper_actual)
+    except Exception:
         import traceback
         logger.error(traceback.format_exc())
 

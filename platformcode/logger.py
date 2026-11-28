@@ -3,8 +3,27 @@
 # Logger (kodi)
 # --------------------------------------------------------------------------------
 from __future__ import unicode_literals
-import inspect,os, xbmc, sys
+import inspect, os, re, sys, xbmc
 from platformcode import config
+
+
+_SENSITIVE_HEADER_LINE_RE = re.compile(
+    r"(?im)(\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie|Px-Token|X-Api-Key)\b\s*:\s*)([^\r\n]+)"
+)
+_BEARER_TOKEN_RE = re.compile(r"(?i)\b(Bearer)\s+[A-Za-z0-9\-._~+/]+=*")
+_SENSITIVE_KV_RE = re.compile(
+    r"(?i)([?&;,\s])(api_key|apikey|token|access_token|password|passwd|secret)=([^&\s\r\n\"']+)"
+)
+
+
+def sanitize_log_text(text):
+    """Redact cookies, auth headers, bearer tokens and secret query params before log export."""
+    if not text:
+        return ""
+    cleaned = _SENSITIVE_HEADER_LINE_RE.sub(r"\1[REDACTED]", str(text))
+    cleaned = _BEARER_TOKEN_RE.sub(r"\1 [REDACTED]", cleaned)
+    cleaned = _SENSITIVE_KV_RE.sub(r"\1\2=[REDACTED]", cleaned)
+    return cleaned
 
 # for test suite
 try:
@@ -12,8 +31,7 @@ try:
     testMode = True
     record = False
     recordedLog = ''
-    import html
-except:
+except Exception:
     testMode = False
 LOG_FORMAT = '{addname}[{filename}.{function}:{line}]{sep} {message}'
 DEBUG_ENABLED = config.get_setting("debug")

@@ -359,12 +359,9 @@ def get_newest(channel_id, categoria):
 
         puede = True
         try:
-            modulo = __import__('channels.%s' % channel_id, fromlist=["channels.%s" % channel_id])
-        except:
-            try:
-                exec("import channels." + channel_id + " as modulo")
-            except:
-                puede = False
+            modulo = scrapertools.safe_import('channels', channel_id)
+        except Exception:
+            puede = False
 
         if not puede:
             return

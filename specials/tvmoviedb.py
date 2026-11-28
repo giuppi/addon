@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+import ast
+import html
+import json
 import re
 from core import filetools, jsontools, trakt_tools, scrapertools
 from core import support
@@ -2830,14 +2833,30 @@ def cuenta_mal(item):
     return itemlist
 
 
+def _parse_mal_items(raw_attr):
+    if not raw_attr:
+        return []
+    unescaped = html.unescape(raw_attr)
+    try:
+        data = json.loads(unescaped)
+    except Exception:
+        try:
+            data = ast.literal_eval(unescaped)
+        except Exception as exc:
+            raise ValueError("Invalid MAL items payload") from exc
+    if not isinstance(data, list):
+        raise ValueError("Invalid MAL items payload: expected list")
+    return data
+
+
 def items_mal(item):
     # Scraper for personal lists
     logger.debug()
     itemlist = []
     data = match(item.url).data
 
-    data_items = match(data, patron=r'data-items="([^"]+)"').match.replace("&quot;", "'").replace("null", "None").replace("false", "False").replace("true", "True")
-    data_items = eval(data_items)
+    raw_items = match(data, patron=r'data-items="([^"]+)"').match
+    data_items = _parse_mal_items(raw_items)
     for d in data_items:
         if d["anime_airing_status"] == 1:
             title = "[E]"

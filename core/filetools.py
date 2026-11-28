@@ -111,18 +111,24 @@ def safe_join(base_dir, *parts):
 
 def validate_path(path):
     """
-    Eliminate illegal characters
+    Eliminate illegal characters and parent-directory traversal segments.
     @param path: string to validate
     @type path: str
     @rtype: str
     @return: returns the string without the characters not allowed
     """
+    import re
     chars = ":*?<>|"
+
+    def _strip_traversal(segment):
+        cleaned = ''.join([c for c in segment if c not in chars])
+        parts = [p for p in re.split(r"([/\\])", cleaned) if p != ".."]
+        return ''.join(parts)
+
     if scrapertools.find_single_match(path, r'(^\w+:\/\/)'):
         protocolo = scrapertools.find_single_match(path, r'(^\w+:\/\/)')
-        import re
         parts = re.split(r'^\w+:\/\/(.+?)/(.+)', path)[1:3]
-        return protocolo + parts[0] + "/" + ''.join([c for c in parts[1] if c not in chars])
+        return protocolo + parts[0] + "/" + _strip_traversal(parts[1])
 
     else:
         if path.find(":\\") == 1:
@@ -131,7 +137,7 @@ def validate_path(path):
         else:
             unidad = ""
 
-        return unidad + ''.join([c for c in path if c not in chars])
+        return unidad + _strip_traversal(path)
 
 
 def encode(path, _samba=False):

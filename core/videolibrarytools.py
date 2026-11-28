@@ -1048,11 +1048,7 @@ def add_tvshow(item, channel=None, itemlist=[]):
             item.__dict__["channel"] = item.__dict__.pop("from_channel")
 
         if not channel:
-            try:
-                channel = __import__('channels.%s' % item.channel, fromlist=["channels.%s" % item.channel])
-                # channel = __import__('specials.%s' % item.channel, fromlist=["specials.%s" % item.channel])
-            except ImportError:
-                exec("import channels." + item.channel + " as channel")
+            channel = scrapertools.safe_import('channels', item.channel)
 
         # To disambiguate titles, TMDB is caused to ask for the really desired title
         # The user can select the title among those offered on the first screen

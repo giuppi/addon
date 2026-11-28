@@ -1,0 +1,70 @@
+name: CI (Lint, Unit Tests & Health Check)
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.9", "3.11", "3.12"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install CI tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install pytest ruff
+
+      - name: Run ruff lint check (hardened modules, tests & tools)
+        run: |
+          ruff check --select E9,F,E722,B \
+            tests/unit/ \
+            tests/stubs/ \
+            tests/conftest.py \
+            tools/health_check.py \
+            core/httptools.py \
+            core/hlsdl.py \
+            core/js_runtime.py \
+            platformcode/logger.py \
+            servers/userload.py \
+            servers/zippyshare.py
+          ruff check --select E9,F821 \
+            core/httptools.py \
+            core/hlsdl.py \
+            core/item.py \
+            core/js_runtime.py \
+            core/resolverdns.py \
+            core/scraper.py \
+            core/scrapertools.py \
+            platformcode/ \
+            service.py \
+            default.py \
+            channelselector.py \
+            contextmenu.py
+
+      - name: Run offline unit & contract tests
+        run: pytest tests/unit -v
+
+      - name: Run headless channel/server health check
+        run: |
+          python tools/health_check.py \
+            --json-out reports/health_check.json \
+            --md-out reports/health_check.md
+
+      - name: Upload health-check report
+        if: always() && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: health-check-report
+          path: reports/

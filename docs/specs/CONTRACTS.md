@@ -90,3 +90,16 @@ Qualsiasi modifica a `core/`, `platformcode/`, `channels/`, `servers/`, `special
   - `filetools.sanitize_filename(name)` rimuove `/\:*?"<>|`, caratteri di controllo e sequenze `..`, garantendo un singolo nome file sicuro; `filetools.safe_join(base_dir, *parts)` verifica il confinamento dentro `base_dir` (`ValueError('E_PATH_INVALID: ...')` su path traversal).
   - `core/downloadtools.py`: `limpia_nombre_caracteres_especiales()` e `limpia_nombre_sin_acentos()` completano l'intero loop prima di restituire la stringa.
   - `core/hlsdl.py` e `specials/downloads.py`: download segmenti con `stream=True`, `timeout=(5, chunk_timeout)` e lettura a chunk con controllo cancellazione; supporto cancellazione pulita da UI (`is_canceled` / `DialogProgress` / `Monitor.abortRequested()`) sia per `ffmpeg` che per il downloader Python, restituendo stato `STATUS_CODES.canceled` senza lasciare dialog aperti.
+
+## 8. Contratto Security Hardening, Health-Check CLI & CI (Milestone 4)
+- **Eliminazione `eval`/`exec` non confinati**:
+  - `core/downloader.py`, `specials/tvmoviedb.py`, `servers/userload.py`, `servers/zippyshare.py` non usano `eval()`/`exec()` su dati serializzati o payload remoti (usano `json.loads` / `ast.literal_eval` o parser AST ristretto alle sole espressioni aritmetiche).
+  - I caricamenti dinamici di canali/scraper (`core/scraper.py`, `core/videolibrarytools.py`, `specials/news.py`, `specials/videolibrary.py`) usano `importlib.import_module()` con validazione strict `^[a-zA-Z0-9_]+$` sul nome modulo invece di `exec("import ...")`.
+- **SSL/TLS & Privacy dei Log**:
+  - `core/httptools.py` mantiene `verify=True` come default e non sopprime globalmente `urllib3.exceptions.InsecureRequestWarning`.
+  - `core/httptools.py` (`fill_fields_post()`) redige con `"[REDACTED]"` i cookie (`Cookies`) e gli header sensibili (`Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `Px-Token`, `X-Api-Key`).
+  - `platformcode/logger.py` espone `sanitize_log_text(text)` per mascherare cookie/token/credenziali prima dell'upload diagnostico in `specials/setting.py`.
+- **Path Traversal & Confinamento**:
+  - `core/filetools.py` (`validate_path()`) neutralizza segmenti `..`; `specials/downloads.py` usa `filetools.safe_join(DOWNLOAD_PATH, ...)` per tutti gli accessi basati su `item.downloadFilename` caricato da JSON.
+- **CLI Health-Check Headless (`tools/health_check.py`)**:
+  - Eseguibile offline senza Kodi installato (usa `tests/stubs/kodi_stubs.py` + blocco socket/rete opzionale default-ON), verifica integrità e schema di `channels.json`, `channels/*.json`, `servers/*.json`, tenta `importlib.import_module()` su `channels/` e `servers/`, e produce report JSON e Markdown dei moduli degradati.
