@@ -432,13 +432,9 @@ def findvideos(item):
 
             # We import the channel of the selected part
             try:
-                if nom_canal == 'community':
-                    channel = __import__('specials.%s' % nom_canal, fromlist=["channels.%s" % nom_canal])
-                else:
-                    channel = __import__('channels.%s' % nom_canal, fromlist=["channels.%s" % nom_canal])
-            except ImportError:
-                exec("import channels." + nom_canal + " as channel")
-            except:
+                pkg = 'specials' if nom_canal == 'community' else 'channels'
+                channel = scrapertools.safe_import(pkg, nom_canal)
+            except Exception:
                 dead_list = []
                 zombie_list = []
 

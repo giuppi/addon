@@ -1,8 +1,33 @@
 # -*- coding: utf-8 -*-
+import ast
 from lib import aadecode
 from lib import jsunpack
 from core import support, httptools
 from platformcode import logger, config
+
+
+def _safe_eval_str_expr(expr, env):
+    """Evaluate restricted string concatenation / literal expressions without eval()."""
+    if not expr:
+        return ""
+    tree = ast.parse(expr.strip(), mode="eval")
+
+    def _eval(node):
+        if isinstance(node, ast.Expression):
+            return _eval(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if hasattr(ast, "Str") and isinstance(node, ast.Str):
+            return node.s
+        if isinstance(node, ast.Name):
+            if node.id not in env:
+                raise ValueError("Unknown variable in expression: %s" % node.id)
+            return env[node.id]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return str(_eval(node.left)) + str(_eval(node.right))
+        raise ValueError("Unsupported AST node in userload expression")
+
+    return _eval(tree)
 
 
 def test_video_exists(page_url):
@@ -23,12 +48,13 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
     video_urls = []
     packed = support.match(data, patron=r"(eval\(function\(p,a,c,k,e,d\).*?)\s*<").match
     unpack = jsunpack.unpack(packed)
-    for m in support.match(unpack, patron='var (\w+)="([^"]+)').matches:
-        globals()[m[0]] = m[1]
+    js_vars = {}
+    for m in support.match(unpack, patron=r'var (\w+)="([^"]+)').matches:
+        js_vars[m[0]] = m[1]
 
     videojs = httptools.downloadpage('https://userload.co/api/assets/userload/js/videojs.js').data
     videojs_decoded = aadecode.decode(videojs)
-    post = eval(support.match(videojs_decoded, patron="t.send\(([^\)]+)").match)
+    post = _safe_eval_str_expr(support.match(videojs_decoded, patron=r"t.send\(([^\)]+)").match, js_vars)
     logger.debug(post)
     url = support.match('https://userload.co/api/request/', post=post, patron=r'([^\s\r\n]+)').match
     if url:

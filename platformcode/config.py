@@ -4,8 +4,29 @@
 # ------------------------------------------------------------
 
 import sys, os, xbmc, xbmcaddon
+try:
+    import xbmcvfs
+except ImportError:
+    xbmcvfs = None
 PY3 = False
 if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
+
+
+def translate_path(path):
+    """Kodi 19-22+ compatible path translation (xbmcvfs.translatePath with xbmc fallback)."""
+    if xbmcvfs is not None and hasattr(xbmcvfs, "translatePath"):
+        return xbmcvfs.translatePath(path)
+    legacy = getattr(xbmc, "translatePath", None)
+    return legacy(path) if callable(legacy) else path
+
+
+def make_legal_filename(path):
+    """Kodi 19-22+ compatible filename legalization."""
+    if xbmcvfs is not None and hasattr(xbmcvfs, "makeLegalFilename"):
+        return xbmcvfs.makeLegalFilename(path)
+    legacy = getattr(xbmc, "makeLegalFilename", None)
+    return legacy(path) if callable(legacy) else path
+
 
 PLUGIN_NAME = "s4me"
 
@@ -15,7 +36,7 @@ __version_fix = None
 __dev_mode = None
 
 channels_data = dict()
-changelogFile = xbmc.translatePath("special://profile/addon_data/plugin.video.s4me/changelog.txt")
+changelogFile = translate_path("special://profile/addon_data/plugin.video.s4me/changelog.txt")
 
 
 def get_addon_core():
@@ -73,19 +94,22 @@ def get_platform(full_version=False):
     ret = {}
     codename = {"10": "dharma", "11": "eden", "12": "frodo",
                 "13": "gotham", "14": "helix", "15": "isengard",
-                "16": "jarvis", "17": "krypton", "18": "leia", 
-                "19": "matrix", '20': 'nexus', '21': 'omega'}
+                "16": "jarvis", "17": "krypton", "18": "leia",
+                "19": "matrix", "20": "nexus", "21": "omega", "22": "piers"}
     video_db = {'10': 'MyVideos37.db', '11': 'MyVideos60.db', '12': 'MyVideos75.db',
-               '13': 'MyVideos78.db', '14': 'MyVideos90.db', '15': 'MyVideos93.db',
-               '16': 'MyVideos99.db', '17': 'MyVideos107.db', '18': 'MyVideos116.db', 
-               '19': 'MyVideos119.db', '20': 'MyVideos120.db', '21': 'MyVideos131.db'}
+                '13': 'MyVideos78.db', '14': 'MyVideos90.db', '15': 'MyVideos93.db',
+                '16': 'MyVideos99.db', '17': 'MyVideos107.db', '18': 'MyVideos116.db',
+                '19': 'MyVideos119.db', '20': 'MyVideos120.db', '21': 'MyVideos131.db',
+                '22': 'MyVideos131.db'}
     view_db = {'10': 'ViewModes1.db', '11': 'ViewModes4.db', '12': 'ViewModes4.db',
                '13': 'ViewModes6.db', '14': 'ViewModes6.db', '15': 'ViewModes6.db',
-               '16': 'ViewModes6.db', '17': 'ViewModes6.db', '18': 'ViewModes6.db', 
-               '19': 'ViewModes6.db', '20': 'ViewModes6.db', '21': 'ViewModes6.db'}
+               '16': 'ViewModes6.db', '17': 'ViewModes6.db', '18': 'ViewModes6.db',
+               '19': 'ViewModes6.db', '20': 'ViewModes6.db', '21': 'ViewModes6.db',
+               '22': 'ViewModes6.db'}
 
-    num_version = xbmc.getInfoLabel('System.BuildVersion')
-    num_version = re.match("\d+\.\d+", num_version).group(0)
+    raw_version = xbmc.getInfoLabel('System.BuildVersion') or ''
+    m_ver = re.match(r"\d+\.\d+", raw_version)
+    num_version = m_ver.group(0) if m_ver else "21.0"
     ret['name_version'] = codename.get(num_version.split('.')[0], num_version)
     ret['video_db'] = video_db.get(num_version.split('.')[0], "")
     ret['view_db'] = view_db.get(num_version.split('.')[0], "")
@@ -213,7 +237,7 @@ def get_setting(name, channel="", server="", default=None):
             return default
         # Translate Path if start with "special://"
         if value.startswith("special://") and "videolibrarypath" not in name:
-            value = xbmc.translatePath(value)
+            value = translate_path(value)
 
         # hack para devolver el tipo correspondiente
         if value == "true":
@@ -319,19 +343,19 @@ def get_videolibrary_config_path():
 
 
 def get_videolibrary_path():
-    return xbmc.translatePath(get_videolibrary_config_path())
+    return translate_path(get_videolibrary_config_path())
 
 
 def get_temp_file(filename):
-    return xbmc.translatePath(os.path.join("special://temp/", filename))
+    return translate_path(os.path.join("special://temp/", filename))
 
 
 def get_runtime_path():
-    return xbmc.translatePath(__settings__.getAddonInfo('Path'))
+    return translate_path(__settings__.getAddonInfo('Path'))
 
 
 def get_data_path():
-    dev = xbmc.translatePath(__settings__.getAddonInfo('Profile'))
+    dev = translate_path(__settings__.getAddonInfo('Profile'))
 
     # Create the directory if it doesn't exist
     if not os.path.exists(dev):
@@ -341,11 +365,11 @@ def get_data_path():
 
 
 def get_icon():
-    return xbmc.translatePath(__settings__.getAddonInfo('icon'))
+    return translate_path(__settings__.getAddonInfo('icon'))
 
 
 def get_fanart():
-    return xbmc.translatePath(__settings__.getAddonInfo('fanart'))
+    return translate_path(__settings__.getAddonInfo('fanart'))
 
 
 def get_cookie_data():
@@ -384,7 +408,7 @@ def verify_directories_created():
             saved_path = "special://profile/addon_data/plugin.video." + PLUGIN_NAME + "/" + default
             set_setting(path, saved_path)
 
-        saved_path = xbmc.translatePath(saved_path)
+        saved_path = translate_path(saved_path)
         if not filetools.exists(saved_path):
             logger.debug("Creating %s: %s" % (path, saved_path))
             filetools.mkdir(saved_path)
@@ -413,7 +437,7 @@ def verify_directories_created():
     try:
         from core import scrapertools
         # We look for the addon.xml file of the active skin
-        skindir = filetools.join(xbmc.translatePath("special://home"), 'addons', xbmc.getSkinDir(), 'addon.xml')
+        skindir = filetools.join(translate_path("special://home"), 'addons', xbmc.getSkinDir(), 'addon.xml')
         if not os.path.isdir(skindir): return # No need to show error in log if folder doesn't exist
         # We extract the name of the default resolution folder
         folder = ""

@@ -12,7 +12,7 @@
         "movie"
     ],
     "not_active": [
-        "include_in_newest_series"
+        "include_in_newest"
     ],
     "settings": [],
     "tiny": true

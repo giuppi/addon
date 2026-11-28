@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 import sys
-import time
 from threading import Thread
 
+import xbmc
 import xbmcgui
 from core import httptools
 from core import filetools
@@ -43,15 +43,14 @@ class Kodi:
             self.rc = None
             platformtools.dialog_ok('reCAPTCHA', 'Il sito sta mostrando la schermata "Non sono un robot".\nQuesta schermata tuttavia è superabile solo da kodi 19')
         else:
-            prog = platformtools.dialog_progress('Caricamento reCAPTCHA', 'Il sito sta mostrando la schermata "Non sono un robot"')
-            filetools.rmdirtree(temp_dir)
-            self.rc = ReCaptcha(
-                api_key=key,
-                site_url=referer,
-                user_agent=httptools.get_user_agent(),
-                lang=lang
-            )
-            prog.close()
+            with platformtools.progress_dialog('Caricamento reCAPTCHA', 'Il sito sta mostrando la schermata "Non sono un robot"'):
+                filetools.rmdirtree(temp_dir)
+                self.rc = ReCaptcha(
+                    api_key=key,
+                    site_url=referer,
+                    user_agent=httptools.get_user_agent(),
+                    lang=lang
+                )
 
     def run(self):
         if not self.rc:
@@ -180,10 +179,12 @@ class DynamicKodi(SolverKodi):
 
     def changeTile(self, item, path, delay):
         cur_delay = delay
+        monitor = xbmc.Monitor()
         while cur_delay > 0:
             # todo: show time
             item.setLabel('{:.1f}'.format(cur_delay))
-            time.sleep(0.1)
+            if monitor.waitForAbort(0.1):
+                return
             cur_delay -= 0.1
         item.setLabel('')
         item.setArt({'image': path})

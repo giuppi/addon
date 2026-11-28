@@ -8,7 +8,7 @@ from core import channeltools, servertools, scrapertools
 from platformcode import platformtools, config, logger
 from platformcode.launcher import run
 from threading import Thread
-from specials.search import save_search
+from specials.search import save_search, set_workers
 
 if sys.version_info[0] >= 3:
     PY3 = True
@@ -29,11 +29,6 @@ thread = None
 def busy(state):
     if state: xbmc.executebuiltin('ActivateWindow(busydialognocancel)')
     else: xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
-
-
-def set_workers():
-    workers = config.get_setting('thread_number') if config.get_setting('thread_number') > 0 else None
-    return workers
 
 
 def Search(*args):
@@ -98,6 +93,7 @@ class SearchWindow(xbmcgui.WindowXML):
         self.pos = 0
         self.items = []
         self.search_threads = []
+        self._actions_cond = threading.Condition()
 
         if not thActions:
             self.thActions = Thread(target=self.getActionsThread)
@@ -131,38 +127,58 @@ class SearchWindow(xbmcgui.WindowXML):
                 del self.item.context  # needed for preventing same content twice in saved search
             save_search(self.item.__dict__)
 
+    def _actions_condition(self):
+        cond = getattr(self, "_actions_cond", None)
+        if cond is None:
+            cond = threading.Condition()
+            self._actions_cond = cond
+        return cond
+
+    def append_search_actions(self, actions):
+        if not actions:
+            return
+        cond = self._actions_condition()
+        with cond:
+            self.searchActions.extend(actions)
+            cond.notify_all()
+
     def getActionsThread(self):
         logger.debug()
-        self.channelsList = self.get_channels()
-        for channel in self.channelsList:
-            logger.debug(channel)
-            try:
-                module = __import__('channels.%s' % channel, fromlist=["channels.%s" % channel])
-                mainlist = getattr(module, 'mainlist')(Item(channel=channel, global_search=True))
-                action = [elem for elem in mainlist if elem.action == "search" and (
-                            self.item.mode in ['all', 'person'] or elem.contentType in [self.item.type, 'undefined'])]
-                self.moduleDict[channel] = module
-                self.searchActions += action
-            except:
-                import traceback
-                logger.error('error importing/getting search items of ' + channel)
-                logger.error(traceback.format_exc())
+        cond = self._actions_condition()
+        try:
+            self.channelsList = self.get_channels()
+            for channel in self.channelsList:
+                if getattr(self, "exit", False):
+                    break
+                logger.debug(channel)
+                try:
+                    module = __import__('channels.%s' % channel, fromlist=["channels.%s" % channel])
+                    mainlist = getattr(module, 'mainlist')(Item(channel=channel, global_search=True))
+                    action = [elem for elem in mainlist if elem.action == "search" and (
+                                self.item.mode in ['all', 'person'] or elem.contentType in [self.item.type, 'undefined'])]
+                    self.moduleDict[channel] = module
+                    self.append_search_actions(action)
+                except Exception:
+                    import traceback
+                    logger.error('error importing/getting search items of ' + channel)
+                    logger.error(traceback.format_exc())
+        finally:
+            with cond:
+                cond.notify_all()
 
     def getActions(self):
-        # return immediately all actions that are already loadead
-        for action in self.searchActions:
+        cond = self._actions_condition()
+        idx = 0
+        while not getattr(self, "exit", False):
+            with cond:
+                while idx >= len(self.searchActions):
+                    th = getattr(self, "thActions", None)
+                    if getattr(self, "exit", False) or th is None or not th.is_alive():
+                        return
+                    cond.wait(timeout=0.1)
+                action = self.searchActions[idx]
+                idx += 1
             yield action
-        # wait and return as getActionsThread load
-        lastLen = len(self.searchActions)
-        logger.debug('LAST LEN:', lastLen)
-        while self.thActions.is_alive() or lastLen < len(self.searchActions):
-            while len(self.searchActions) == lastLen:
-                if not self.thActions.is_alive():
-                    return
-                # time.sleep(0.1)
-            yield self.searchActions[lastLen - 1]
-            lastLen = len(self.searchActions)
-            logger.debug(lastLen)
 
     def select(self):
         logger.debug()
@@ -311,28 +327,29 @@ class SearchWindow(xbmcgui.WindowXML):
         return channels_list
 
     def timer(self):
+        monitor = xbmc.Monitor()
         while self.searchActions or self.thActions.is_alive():
-            if self.exit: return
+            if self.exit or monitor.abortRequested():
+                return
             try:
                 percent = (float(self.count) / len(self.searchActions)) * 100
             except ZeroDivisionError:
                 percent = 0
             self.PROGRESS.setPercent(percent)
             self.COUNT.setText('%s/%s [%s"]' % (self.count, len(self.searchActions), int(time.time() - self.time)))
-            if percent == 100 and not self.thActions.is_alive():
-                self.channels = []
+            if percent >= 100 and not self.thActions.is_alive():
                 self.moduleDict = {}
                 self.searchActions = []
 
-                # if no results
-                total = 0
-                for num in self.results.values():
-                    total += num
-                if not total:
+                with update_lock:
+                    has_results = any(int(ch.getProperty('results') or 0) > 0 for ch in self.channels)
+                if not has_results:
                     self.PROGRESS.setVisible(False)
                     self.NORESULTS.setVisible(True)
                     self.setFocusId(CLOSE)
-            time.sleep(1)
+                break
+            if monitor.waitForAbort(1):
+                return
 
     def search(self):
         logger.debug()
@@ -438,82 +455,103 @@ class SearchWindow(xbmcgui.WindowXML):
 
         return it
 
-    def update(self, channel, valid, results):
-        update_lock.acquire()
-        self.LOADING.setVisible(False)
-        if self.exit:
+    def _get_channel_item(self, name):
+        idx = self.results.get(name)
+        if idx is None or not (0 <= idx < len(self.channels)):
+            return None
+        return self.channels[idx]
+
+    def _populate_results(self, channel_item, subpos=None):
+        channelResults = channel_item.getProperty('items').split('|') if channel_item is not None else []
+        items = [self.makeItem(r) for r in channelResults if r]
+        self.RESULTS.reset()
+        self.RESULTS.addItems(items)
+        if subpos is not None:
+            self.RESULTS.selectItem(subpos)
+
+    def _sync_selected_channel_results(self, persist_pos=False):
+        selected = self.CHANNELS.getSelectedItem()
+        if selected is None:
             return
-        logger.debug('Search on channel', channel)
-        if self.item.mode != 'all' and 'valid' not in self.results:
-            self.results['valid'] = 0
-            item = xbmcgui.ListItem('valid')
-            item.setProperties({'thumb': 'valid.png',
-                                'position': '0',
-                                'results': '0'})
-            self.channels.append(item)
-            pos = self.CHANNELS.getSelectedPosition()
-            self.CHANNELS.addItems(self.channels)
-            self.CHANNELS.selectItem(pos)
-            self.setFocusId(RESULTS)
+        channel_item = self._get_channel_item(selected.getLabel())
+        if channel_item is None:
+            return
+        subpos = int(selected.getProperty('position') or 0)
+        self._populate_results(channel_item, subpos=subpos)
+        if persist_pos:
+            selected.setProperty('position', str(subpos))
 
-        if valid and self.CHANNELS.size():
-            item = self.CHANNELS.getListItem(0)
-            resultsList = item.getProperty('items')
-            for result in valid:
-                resultsList += result.tourl() + '|'
-            item.setProperty('items', resultsList)
-            res = len(resultsList.split('|'))
-            self.channels[0].setProperty('results', str(res - 1  if res > 0 else 0))
-
-            if self.CHANNELS.getSelectedPosition() == 0:
-                items = []
-                for result in valid:
-                    if result: items.append(self.makeItem(result.tourl()))
-                pos = self.RESULTS.getSelectedPosition()
-                self.RESULTS.addItems(items)
-                if pos < 0:
-                    self.setFocusId(RESULTS)
-                    pos = 0
-                self.RESULTS.selectItem(pos)
-
-        if results:
-            resultsList = ''
-            channelParams = channeltools.get_channel_parameters(channel)
-            name = channelParams['title']
-            if name not in self.results:
-                item = xbmcgui.ListItem(name)
-                item.setProperties({'thumb': channelParams['thumbnail'],
+    def update(self, channel, valid, results):
+        with update_lock:
+            self.LOADING.setVisible(False)
+            if self.exit:
+                return
+            logger.debug('Search on channel', channel)
+            if self.item.mode != 'all' and 'valid' not in self.results:
+                self.results['valid'] = len(self.channels)
+                item = xbmcgui.ListItem('valid')
+                item.setProperties({'thumb': 'valid.png',
                                     'position': '0',
-                                    'results': str(len(results))
-                                    })
-                for result in results:
-                    resultsList += result.tourl() + '|'
-                item.setProperty('items', resultsList)
-                self.results[name] = len(self.results)
+                                    'results': '0'})
                 self.channels.append(item)
-            else:
-                item = self.CHANNELS.getListItem(self.results[name])
-                resultsList = item.getProperty('items')
-                for result in results:
-                    resultsList += result.tourl() + '|'
-                item.setProperty('items',resultsList)
-                logger.log(self.channels[int(self.results[name])])
-                res = len(resultsList.split('|'))
-                self.channels[int(self.results[name])].setProperty('results', str(res - 1 if res > 0 else 0))
-            pos = self.CHANNELS.getSelectedPosition()
-            self.CHANNELS.reset()
-            self.CHANNELS.addItems(self.channels)
-            self.CHANNELS.selectItem(pos)
+                pos = self.CHANNELS.getSelectedPosition()
+                self.CHANNELS.reset()
+                self.CHANNELS.addItems(self.channels)
+                self.CHANNELS.selectItem(pos)
 
-            if len(self.channels) == 1:
-                self.setFocusId(CHANNELS)
-                channelResults = self.CHANNELS.getListItem(self.results[name]).getProperty('items').split('|')
-                items = []
-                for result in channelResults:
-                    if result: items.append(self.makeItem(result))
-                self.RESULTS.reset()
-                self.RESULTS.addItems(items)
-        update_lock.release()
+            if valid:
+                item = self._get_channel_item('valid')
+                if item is not None:
+                    resultsList = item.getProperty('items')
+                    for result in valid:
+                        resultsList += result.tourl() + '|'
+                    item.setProperty('items', resultsList)
+                    res = len(resultsList.split('|'))
+                    item.setProperty('results', str(res - 1 if res > 0 else 0))
+
+                    if self.CHANNELS.getSelectedPosition() == 0:
+                        items = []
+                        for result in valid:
+                            if result: items.append(self.makeItem(result.tourl()))
+                        pos = self.RESULTS.getSelectedPosition()
+                        self.RESULTS.addItems(items)
+                        if pos < 0:
+                            self.setFocusId(RESULTS)
+                            pos = 0
+                        self.RESULTS.selectItem(pos)
+
+            if results:
+                resultsList = ''
+                channelParams = channeltools.get_channel_parameters(channel)
+                name = channelParams['title']
+                existing = self._get_channel_item(name)
+                if existing is None:
+                    item = xbmcgui.ListItem(name)
+                    item.setProperties({'thumb': channelParams['thumbnail'],
+                                        'position': '0',
+                                        'results': str(len(results))
+                                        })
+                    for result in results:
+                        resultsList += result.tourl() + '|'
+                    item.setProperty('items', resultsList)
+                    self.results[name] = len(self.channels)
+                    self.channels.append(item)
+                else:
+                    resultsList = existing.getProperty('items')
+                    for result in results:
+                        resultsList += result.tourl() + '|'
+                    existing.setProperty('items', resultsList)
+                    logger.log(existing)
+                    res = len(resultsList.split('|'))
+                    existing.setProperty('results', str(res - 1 if res > 0 else 0))
+                pos = self.CHANNELS.getSelectedPosition()
+                self.CHANNELS.reset()
+                self.CHANNELS.addItems(self.channels)
+                self.CHANNELS.selectItem(pos)
+
+                if len(self.channels) == 1:
+                    self.setFocusId(CHANNELS)
+                    self._populate_results(self._get_channel_item(name))
 
     def onInit(self):
         self.time = time.time()
@@ -581,17 +619,8 @@ class SearchWindow(xbmcgui.WindowXML):
             self.CHANNELS.selectItem(pos)
 
         elif action in [LEFT, RIGHT, MOUSEMOVE] and focus in [CHANNELS] and self.CHANNELS.isVisible():
-            update_lock.acquire()
-            items = []
-            name = self.CHANNELS.getSelectedItem().getLabel()
-            subpos = int(self.CHANNELS.getSelectedItem().getProperty('position'))
-            channelResults = self.CHANNELS.getListItem(self.results[name]).getProperty('items').split('|')
-            for result in channelResults:
-                if result: items.append(self.makeItem(result))
-            self.RESULTS.reset()
-            self.RESULTS.addItems(items)
-            self.RESULTS.selectItem(subpos)
-            update_lock.release()
+            with update_lock:
+                self._sync_selected_channel_results()
 
         elif (action in [DOWN] and focus in [BACK, CLOSE, MENU]) or focus not in [BACK, CLOSE, MENU, SERVERLIST, EPISODESLIST, RESULTS, CHANNELS]:
             if self.SERVERS.isVisible(): self.setFocusId(SERVERLIST)
@@ -615,7 +644,7 @@ class SearchWindow(xbmcgui.WindowXML):
         elif action in [EXIT]:
             self.Close()
             close_action = True
-            xbmc.sleep(500)
+            xbmc.Monitor().waitForAbort(0.5)
 
     def onClick(self, control_id):
         global close_action
@@ -623,16 +652,8 @@ class SearchWindow(xbmcgui.WindowXML):
         if self.RESULTS.getSelectedItem(): search = self.RESULTS.getSelectedItem().getProperty('search')
         else: search = None
         if control_id in [CHANNELS]:
-            items = []
-            name = self.CHANNELS.getSelectedItem().getLabel()
-            subpos = int(self.CHANNELS.getSelectedItem().getProperty('position'))
-            channelResults = self.CHANNELS.getListItem(self.results[name]).getProperty('items').split('|')
-            for result in channelResults:
-                if result: items.append(self.makeItem(result))
-            self.RESULTS.reset()
-            self.RESULTS.addItems(items)
-            self.RESULTS.selectItem(subpos)
-            self.CHANNELS.getSelectedItem().setProperty('position', str(subpos))
+            with update_lock:
+                self._sync_selected_channel_results(persist_pos=True)
 
         elif control_id in [BACK]:
             self.Back()
@@ -744,11 +765,14 @@ class SearchWindow(xbmcgui.WindowXML):
 
     def Close(self):
         self.exit = True
+        cond = self._actions_condition()
+        with cond:
+            cond.notify_all()
         if thread and thread.is_alive():
             busy(True)
             for th in self.search_threads:
                 th.cancel()
-            thread.join()
+            thread.join(timeout=5.0)
             busy(False)
         self.close()
 

@@ -241,110 +241,133 @@ def novedades(item):
             if config.set_setting("multithread", True, "news"):
                 multithread = True
 
-    if mode == 'normal':
-        progreso = platformtools.dialog_progress(item.category, config.get_localized_string(60519))
+    progreso = None
+    monitor = None
+    if config.is_xbmc():
+        import xbmc
+        monitor = xbmc.Monitor()
 
-    list_canales, any_active = get_channels_list()
+    def _wait(seconds):
+        if monitor is not None:
+            return monitor.waitForAbort(seconds)
+        time.sleep(seconds)
+        return False
 
-    # if config.is_xbmc():
-    #     from platformcode import side_menu
-    #     if mode=='silent' and any_active and len(list_canales[item.extra]) > 0:
-    #         side_menu.set_menu_settings(item)
-    #         aux_list=[]
-    #         for canal in list_canales[item.extra]:
-    #             if len(aux_list)<2:
-    #                 aux_list.append(canal)
-    #         list_canales[item.extra]=aux_list
+    try:
+        if mode == 'normal':
+            progreso = platformtools.dialog_progress(item.category, config.get_localized_string(60519))
 
-    if mode == 'set_cache':
-        list_canales[item.extra] = list_canales[item.extra][2:]
+        list_canales, any_active = get_channels_list()
 
-    if any_active and len(list_canales[item.extra])>0:
-        import math
-        # fix float because division is done poorly in python 2.x
-        number_of_channels = float(100) / len(list_canales[item.extra])
+        # if config.is_xbmc():
+        #     from platformcode import side_menu
+        #     if mode=='silent' and any_active and len(list_canales[item.extra]) > 0:
+        #         side_menu.set_menu_settings(item)
+        #         aux_list=[]
+        #         for canal in list_canales[item.extra]:
+        #             if len(aux_list)<2:
+        #                 aux_list.append(canal)
+        #         list_canales[item.extra]=aux_list
 
-        for index, channel in enumerate(list_canales[item.extra]):
-            channel_id, channel_title = channel
-            percentage = int(math.ceil((index + 1) * number_of_channels))
+        if mode == 'set_cache':
+            list_canales[item.extra] = list_canales[item.extra][2:]
 
-            # if progreso.iscanceled():
-            #     progreso.close()
-            #     logger.debug("Búsqueda cancelada")
-            #     return itemlist
+        if any_active and len(list_canales[item.extra])>0:
+            import math
+            # fix float because division is done poorly in python 2.x
+            number_of_channels = float(100) / len(list_canales[item.extra])
 
-            # Modo Multi Thread
+            for index, channel in enumerate(list_canales[item.extra]):
+                channel_id, channel_title = channel
+                percentage = int(math.ceil((index + 1) * number_of_channels))
+
+                # if progreso.iscanceled():
+                #     progreso.close()
+                #     logger.debug("Búsqueda cancelada")
+                #     return itemlist
+
+                # Modo Multi Thread
+                if multithread:
+                    t = Thread(target=get_newest, args=[channel_id, item.extra], name=channel_title)
+                    t.start()
+                    threads.append(t)
+                    if mode == 'normal':
+                        progreso.update(percentage, config.get_localized_string(60520) % channel_title)
+
+                # Modo single Thread
+                else:
+                    if mode == 'normal':
+                        logger.debug("Obteniendo novedades de channel_id=" + channel_id)
+                        progreso.update(percentage, config.get_localized_string(60520) % channel_title)
+                    get_newest(channel_id, item.extra)
+
+            # Multi Thread mode: wait for all threads to finish
             if multithread:
-                t = Thread(target=get_newest, args=[channel_id, item.extra], name=channel_title)
-                t.start()
-                threads.append(t)
-                if mode == 'normal':
-                    progreso.update(percentage, config.get_localized_string(60520) % channel_title)
-
-            # Modo single Thread
-            else:
-                if mode == 'normal':
-                    logger.debug("Obteniendo novedades de channel_id=" + channel_id)
-                    progreso.update(percentage, config.get_localized_string(60520) % channel_title)
-                get_newest(channel_id, item.extra)
-
-        # Multi Thread mode: wait for all threads to finish
-        if multithread:
-            pendent = [a for a in threads if a.is_alive()]
-            t = float(100) / len(pendent)
-            while pendent:
-                index = (len(threads) - len(pendent)) + 1
-                percentage = int(math.ceil(index * t))
-
-                list_pendent_names = [a.getName() for a in pendent]
-                if mode == 'normal':
-                    mensaje = config.get_localized_string(30994) % (", ".join(list_pendent_names))
-                    progreso.update(percentage, config.get_localized_string(60521) % (len(threads) - len(pendent), len(threads)) + '\n' +
-                                mensaje)
-                    logger.debug(mensaje)
-
-                    if progreso.iscanceled():
-                        logger.debug("Busqueda de novedades cancelada")
-                        break
-
-                time.sleep(0.5)
                 pendent = [a for a in threads if a.is_alive()]
-        if mode == 'normal':
-            mensaje = config.get_localized_string(60522) % (len(list_newest), time.time() - start_time)
-            progreso.update(100, mensaje)
-            logger.debug(mensaje)
-            start_time = time.time()
-            # logger.debug(start_time)
+                t = float(100) / len(pendent) if pendent else 0
+                while pendent:
+                    index = (len(threads) - len(pendent)) + 1
+                    percentage = int(math.ceil(index * t))
 
-        result_mode = config.get_setting("result_mode", "news")
-        if mode != 'normal':
-            result_mode=0
-        if config.get_setting("tmdb", "news"):
-            progreso.update(100, config.get_localized_string(70835))
-            tmdb.set_infoLabels_itemlist(list_newest, seekTmdb=True)
+                    list_pendent_names = [a.getName() for a in pendent]
+                    if mode == 'normal':
+                        mensaje = config.get_localized_string(30994) % (", ".join(list_pendent_names))
+                        progreso.update(percentage, config.get_localized_string(60521) % (len(threads) - len(pendent), len(threads)) + '\n' +
+                                    mensaje)
+                        logger.debug(mensaje)
 
-        if result_mode == 0:  # Grouped by content
-            ret = group_by_content(list_newest)
-        elif result_mode == 1:  # Grouped by channels
-            ret = group_by_channel(list_newest)
-        else:  # Ungrouped
-            ret = no_group(list_newest)
+                        if progreso.iscanceled():
+                            logger.debug("Busqueda de novedades cancelada")
+                            break
 
-        while time.time() - start_time < 2:
-            # show progress chart with time spent for at least 2 seconds
-            time.sleep(0.5)
-        if mode == 'normal':
+                    if _wait(0.5):
+                        break
+                    pendent = [a for a in threads if a.is_alive()]
+            if mode == 'normal':
+                mensaje = config.get_localized_string(60522) % (len(list_newest), time.time() - start_time)
+                progreso.update(100, mensaje)
+                logger.debug(mensaje)
+                start_time = time.time()
+                # logger.debug(start_time)
+
+            result_mode = config.get_setting("result_mode", "news")
+            if mode != 'normal':
+                result_mode=0
+            if config.get_setting("tmdb", "news"):
+                if mode == 'normal' and progreso is not None:
+                    progreso.update(100, config.get_localized_string(70835))
+                tmdb.set_infoLabels_itemlist(list_newest, seekTmdb=True)
+
+            if result_mode == 0:  # Grouped by content
+                ret = group_by_content(list_newest)
+            elif result_mode == 1:  # Grouped by channels
+                ret = group_by_channel(list_newest)
+            else:  # Ungrouped
+                ret = no_group(list_newest)
+
+            while time.time() - start_time < 2:
+                # show progress chart with time spent for at least 2 seconds
+                if _wait(0.5):
+                    break
+            if mode == 'normal' and progreso is not None:
+                progreso.close()
+                progreso = None
+            if mode == 'silent':
+                set_cache(item)
+                item.mode = 'set_cache'
+                ret = add_menu_items(item, ret)
+            if mode != 'set_cache':
+                return ret
+        else:
+            if progreso is not None:
+                progreso.close()
+                progreso = None
+            if mode != 'set_cache':
+                no_channels = platformtools.dialog_ok(config.get_localized_string(30130) + ' - ' + item.extra + '\n' + config.get_localized_string(70661) + '\n' + config.get_localized_string(70662))
+            return
+    finally:
+        if progreso is not None:
             progreso.close()
-        if mode == 'silent':
-            set_cache(item)
-            item.mode = 'set_cache'
-            ret = add_menu_items(item, ret)
-        if mode != 'set_cache':
-            return ret
-    else:
-        if mode != 'set_cache':
-            no_channels = platformtools.dialog_ok(config.get_localized_string(30130) + ' - ' + item.extra + '\n' + config.get_localized_string(70661) + '\n' + config.get_localized_string(70662))
-        return
 
 
 def get_newest(channel_id, categoria):
@@ -359,18 +382,20 @@ def get_newest(channel_id, categoria):
 
         puede = True
         try:
-            modulo = __import__('channels.%s' % channel_id, fromlist=["channels.%s" % channel_id])
-        except:
-            try:
-                exec("import channels." + channel_id + " as modulo")
-            except:
-                puede = False
+            modulo = scrapertools.safe_import('channels', channel_id)
+        except Exception:
+            puede = False
 
         if not puede:
             return
 
+        newest_fn = getattr(modulo, 'newest', None)
+        if not callable(newest_fn):
+            logger.debug("Channel %s has no newest() function, skipping" % channel_id)
+            return
+
         logger.debug("running channel " + modulo.__name__ + " " + modulo.__file__)
-        list_result = modulo.newest(categoria)
+        list_result = newest_fn(categoria)
         logger.debug("canal= %s %d resultados" % (channel_id, len(list_result)))
         exist=False
         if os.path.exists(menu_cache_path):

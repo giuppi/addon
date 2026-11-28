@@ -4,7 +4,6 @@
 # --------------------------------------------------------
 from core import httptools
 from core import scrapertools
-from lib import js2py
 from platformcode import logger, config
 import re
 

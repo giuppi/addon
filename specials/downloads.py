@@ -29,6 +29,11 @@ STATUS_COLORS = {0: '', 1: '', 2: kg, 3: kr, 4: kb}
 STATUS_CODES = type("StatusCode", (), {"stoped": 0, "canceled": 1, "completed": 2, "error": 3, "downloading": 4 })
 DOWNLOAD_LIST_PATH = config.get_setting("downloadlistpath")
 DOWNLOAD_PATH = config.get_setting("downloadpath")
+
+
+def _safe_download_path(rel_path):
+    """Resolve downloadFilename safely inside DOWNLOAD_PATH."""
+    return filetools.safe_join(DOWNLOAD_PATH, rel_path)
 STATS_FILE = filetools.join(config.get_data_path(), "servers.json")
 
 FOLDER_MOVIES = config.get_setting("folder_movies")
@@ -188,8 +193,9 @@ def clean_all(item):
             if not item.contentType == "tvshow" or ( item.contentSerieName == download_item.contentSerieName and item.contentChannel == download_item.contentChannel):
                 filetools.remove(filetools.join(DOWNLOAD_LIST_PATH, File))
                 if removeFiles:
-                    filetools.remove(filetools.join(DOWNLOAD_PATH, download_item.downloadFilename))
-                    dirName = filetools.join(DOWNLOAD_PATH, filetools.dirname(download_item.downloadFilename))
+                    dl_path = _safe_download_path(download_item.downloadFilename)
+                    filetools.remove(dl_path)
+                    dirName = filetools.dirname(dl_path)
                     if len(filetools.listdir(dirName)) == 0:
                         filetools.rmdir(dirName)
 
@@ -239,10 +245,9 @@ def restart_error(item):
 
             if not item.contentType == "tvshow" or ( item.contentSerieName == download_item.contentSerieName and item.contentChannel == download_item.contentChannel):
                 if download_item.downloadStatus == STATUS_CODES.error:
-                    if filetools.isfile(
-                            filetools.join(DOWNLOAD_PATH, download_item.downloadFilename)):
-                        filetools.remove(
-                            filetools.join(DOWNLOAD_PATH, download_item.downloadFilename))
+                    dl_path = _safe_download_path(download_item.downloadFilename)
+                    if filetools.isfile(dl_path):
+                        filetools.remove(dl_path)
 
                     update_json(item.path, {"downloadStatus": STATUS_CODES.stoped, "downloadComplete": 0, "downloadProgress": 0})
 
@@ -323,7 +328,7 @@ def menu(item):
             torrent.elementum_actions('delete', item.TorrentName)
         else:
             if platformtools.dialog_yesno(config.get_localized_string(20000), config.get_localized_string(30300)):
-                filetools.remove(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
+                filetools.remove(_safe_download_path(item.downloadFilename))
 
     # Start Download
     if opciones[seleccion] == op[0]:
@@ -336,8 +341,9 @@ def menu(item):
 
     # Restart Download
     if opciones[seleccion] == op[2]:
-        if filetools.isfile(filetools.join(DOWNLOAD_PATH, item.downloadFilename)):
-            filetools.remove(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
+        dl_path = _safe_download_path(item.downloadFilename)
+        if filetools.isfile(dl_path):
+            filetools.remove(dl_path)
 
         update_json(item.path, {"downloadStatus": STATUS_CODES.stoped, "downloadComplete": 0, "downloadProgress": 0, "downloadServer": {}})
 
@@ -347,7 +353,7 @@ def menu(item):
         update_json(item.path, {"downloadStatus": STATUS_CODES.stoped})
 
     if opciones[seleccion] == op[5]:
-        path = filetools.join(DOWNLOAD_PATH, item.downloadFilename)
+        path = _safe_download_path(item.downloadFilename)
         if filetools.isdir(path):
             videos = []
             files = filetools.listdir(path)
@@ -379,7 +385,7 @@ def move_to_libray(item):
         path_title = os.path.dirname(item.downloadFilename)
         move_path = filetools.join(config.get_videolibrary_path(), FOLDER)
 
-    download_path = filetools.join(DOWNLOAD_PATH, item.downloadFilename)
+    download_path = _safe_download_path(item.downloadFilename)
     library_path = filetools.join(move_path, *filetools.split(item.downloadFilename)) 
     final_path = download_path
 
@@ -598,8 +604,17 @@ def download_hls(url, item):
 
     # path/nome identici a download_from_url (downloadFilename e' RELATIVO
     # a DOWNLOAD_PATH: e' la convenzione di tutto il fork)
-    download_path = filetools.dirname(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
-    file_name = filetools.basename(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
+    try:
+        target_path = filetools.safe_join(DOWNLOAD_PATH, item.downloadFilename)
+    except ValueError as exc:
+        logger.error("[HLS] percorso download non valido: %s" % exc)
+        update_json(item.path, {"downloadUrl": url, "downloadStatus": STATUS_CODES.error,
+                                "downloadProgress": 0, "downloadCompleted": 0})
+        return {"downloadUrl": url, "downloadStatus": STATUS_CODES.error, "downloadSize": 0,
+                "downloadProgress": 0, "downloadCompleted": 0, "downloadFilename": item.downloadFilename}
+
+    download_path = filetools.dirname(target_path)
+    file_name = filetools.basename(target_path)
     base = re.sub(r'\.(mp4|ts|mkv|m3u8)$', '',
                   filetools.join(download_path, file_name), flags=re.IGNORECASE)
 
@@ -616,13 +631,15 @@ def download_hls(url, item):
         if m:
             headers = [['Referer', m.group(1) + '/']]
 
-    dest = hlsdl.download(url, base, headers=headers)
+    dest = hlsdl.download(url, base, headers=headers, chunk_timeout=10, cancelable=True)
 
     if dest and filetools.exists(dest):
         size = os.path.getsize(dest)
         status = STATUS_CODES.completed
         if size < 5000000:                      # stessa sanita' del ramo Downloader
             status = STATUS_CODES.error
+    elif hlsdl.was_canceled():
+        size, status = 0, STATUS_CODES.canceled
     else:
         size, status = 0, STATUS_CODES.error
 
@@ -645,8 +662,8 @@ def download_hls(url, item):
                             "downloadCompleted": size if status == STATUS_CODES.completed else 0,
                             "downloadProgress": 100 if status == STATUS_CODES.completed else 0,
                             "downloadFilename": rel})
-    platformtools.dialog_notification('HLS', 'completato' if status == STATUS_CODES.completed
-                                      else 'errore', sound=False)
+    notif_msg = 'completato' if status == STATUS_CODES.completed else ('annullato' if status == STATUS_CODES.canceled else 'errore')
+    platformtools.dialog_notification('HLS', notif_msg, sound=False)
     return {"downloadUrl": url, "downloadStatus": status, "downloadSize": size,
             "downloadProgress": 100 if status == STATUS_CODES.completed else 0,
             "downloadCompleted": size if status == STATUS_CODES.completed else 0,
@@ -663,9 +680,13 @@ def download_from_url(url, item):
         return {"downloadStatus": STATUS_CODES.error}
 
     # We get the download path and the file name
-    item.downloadFilename = item.downloadFilename
-    download_path = filetools.dirname(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
-    file_name = filetools.basename(filetools.join(DOWNLOAD_PATH, item.downloadFilename))
+    try:
+        target_path = filetools.safe_join(DOWNLOAD_PATH, item.downloadFilename)
+    except ValueError as exc:
+        logger.error("Percorso download non valido: %s" % exc)
+        return {"downloadStatus": STATUS_CODES.error}
+    download_path = filetools.dirname(target_path)
+    file_name = filetools.basename(target_path)
 
     # We create the folder if it does not exist
 
@@ -986,7 +1007,8 @@ def get_episodes(item):
             if not episode.contentTitle:
                 episode.contentTitle = re.sub(r"\[[^\]]+\]|\([^\)]+\)|\d*x\d*\s*-", "", episode.title).strip()
 
-            episode.downloadFilename = filetools.validate_path(filetools.join(item.downloadFilename, "%dx%0.2d - %s" % (episode.contentSeason, episode.contentEpisodeNumber, episode.contentTitle.strip())))
+            ep_name = filetools.sanitize_filename("%dx%0.2d - %s" % (episode.contentSeason, episode.contentEpisodeNumber, episode.contentTitle.strip()))
+            episode.downloadFilename = filetools.join(filetools.sanitize_filename(item.downloadFilename), ep_name)
             if season:
                 if episode.contentSeason == int(season_number):
                     itemlist.append(episode)
@@ -1029,7 +1051,8 @@ def write_json(item):
     naming += typo(item.contentLanguage, '_ []') if item.contentLanguage else ''
     naming += typo(item.quality, '_ []') if item.quality else ''
 
-    path = filetools.join(DOWNLOAD_LIST_PATH, naming + ".json")
+    naming = filetools.sanitize_filename(naming)
+    path = filetools.safe_join(DOWNLOAD_LIST_PATH, naming + ".json")
     if filetools.isfile(path):
         filetools.remove(path)
 
@@ -1112,7 +1135,7 @@ def save_download_video(item):
 
     set_movie_title(item)
 
-    item.downloadFilename = filetools.validate_path("%s [%s]" % (item.contentTitle.strip(), item.contentChannel))
+    item.downloadFilename = filetools.sanitize_filename("%s [%s]" % (item.contentTitle.strip(), item.contentChannel))
 
     write_json(item)
 
@@ -1127,21 +1150,22 @@ def save_download_movie(item):
 
     progreso = platformtools.dialog_progress_bg(config.get_localized_string(30101), config.get_localized_string(70191))
 
-    set_movie_title(item)
+    try:
+        set_movie_title(item)
 
-    result = scraper.find_and_set_infoLabels(item)
-    if not result:
+        result = scraper.find_and_set_infoLabels(item)
+        if not result:
+            return save_download_video(item)
+
+        progreso.update(0, config.get_localized_string(60062))
+
+        safe_movie = filetools.sanitize_filename("%s [%s]" % (item.contentTitle.strip(), item.infoLabels['IMDBNumber']))
+        item.downloadFilename = safe_movie
+        item.backupFilename = safe_movie
+
+        write_json(item)
+    finally:
         progreso.close()
-        return save_download_video(item)
-
-    progreso.update(0, config.get_localized_string(60062))
-
-    item.downloadFilename = filetools.validate_path("%s [%s]" % (item.contentTitle.strip(), item.infoLabels['IMDBNumber']))
-    item.backupFilename = filetools.validate_path("%s [%s]" % (item.contentTitle.strip(), item.infoLabels['IMDBNumber']))
-
-    write_json(item)
-
-    progreso.close()
 
     if not platformtools.dialog_yesno(config.get_localized_string(30101), config.get_localized_string(70189)):
         platformtools.dialog_ok(config.get_localized_string(30101), item.contentTitle + '\n' + config.get_localized_string(30109))
@@ -1168,8 +1192,8 @@ def save_download_tvshow(item):
 
         if not item.contentSerieName: item.contentSerieName = item.fulltitle
 
-        if item.strm_path: item.downloadFilename = filetools.validate_path(item.strm_path.split(os.sep)[-2])
-        else: item.downloadFilename = filetools.validate_path("%s [%s]" % (item.contentSerieName, item.infoLabels['IMDBNumber']))
+        if item.strm_path: item.downloadFilename = filetools.sanitize_filename(item.strm_path.split(os.sep)[-2])
+        else: item.downloadFilename = filetools.sanitize_filename("%s [%s]" % (item.contentSerieName, item.infoLabels['IMDBNumber']))
 
         if config.get_setting("lowerize_title", "videolibrary"):
             item.downloadFilename = item.downloadFilename.lower()

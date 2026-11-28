@@ -77,7 +77,7 @@ def set_key():
         import xbmc
         file_xml = "special://profile/keymaps/s4me.xml"
         data = '<keymap><global><keyboard><key id="%s">' % new_key + 'runplugin(plugin://plugin.video.s4me/?ew0KICAgICJhY3Rpb24iOiAia2V5bWFwIiwNCiAgICAib3BlbiI6IHRydWUNCn0=)</key></keyboard></global></keymap>'
-        filetools.write(xbmc.translatePath(file_xml), data)
+        filetools.write(config.translate_path(file_xml), data)
         # platformtools.dialog_notification(config.get_localized_string(70700),config.get_localized_string(70702),4)
 
         config.set_setting("shortcut_key", new_key)
@@ -90,7 +90,7 @@ def delete_key():
     from platformcode import platformtools
     import xbmc
 
-    filetools.remove(xbmc.translatePath( "special://profile/keymaps/s4me.xml"))
+    filetools.remove(config.translate_path("special://profile/keymaps/s4me.xml"))
     # platformtools.dialog_notification(config.get_localized_string(70701),config.get_localized_string(70702),4)
 
     config.set_setting("shortcut_key", '')

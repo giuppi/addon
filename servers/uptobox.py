@@ -60,11 +60,13 @@ def uptostream(data):
     api_data = httptools.downloadpage(api_url).json
     js_code = api_data.get('data', '').get('sources', '')
 
-    from lib import js2py
+    from core import js_runtime
 
-    context = js2py.EvalJs({'atob': atob})
-    context.execute(js_code)
-    result = context.sources
+    try:
+        result = js_runtime.eval_js(js_code, bindings={'atob': atob}, execute_only=True, attr='sources', timeout=5.0) or []
+    except js_runtime.JSRuntimeError as exc:
+        logger.error("Uptostream JS fallito: %s" % exc)
+        return video_urls
 
     for x in result:
         media_url = x.get('src', '')

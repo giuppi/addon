@@ -2,8 +2,9 @@ import xbmc, sys, os
 from platformcode import config, logger
 import re
 # incliuding folder libraries
-librerias = xbmc.translatePath(os.path.join(config.get_runtime_path(), 'lib'))
-sys.path.insert(0, librerias)
+librerias = config.translate_path(os.path.join(config.get_runtime_path(), 'lib'))
+if librerias not in sys.path:
+    sys.path.append(librerias)
 
 
 from core import tmdb

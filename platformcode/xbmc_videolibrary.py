@@ -23,12 +23,15 @@ from xml.dom import minidom
 def mark_auto_as_watched(item):
     def mark_as_watched_subThread(item):
         logger.debug()
+        monitor = xbmc.Monitor()
         actual_time = 0
         total_time = 0
 
         time_limit = time.time() + 10
         while not platformtools.is_playing() and time.time() < time_limit:
-            time.sleep(1)
+            if monitor.waitForAbort(1):
+                db.close()
+                return
 
         marked = False
         sync = False
@@ -48,7 +51,7 @@ def mark_auto_as_watched(item):
                 next_episode = False
             logger.debug(next_episode)
 
-        while not xbmc.Monitor().abortRequested():
+        while not monitor.abortRequested():
             if not platformtools.is_playing(): break
             try: actual_time = xbmc.Player().getTime()
             except: pass
@@ -74,22 +77,27 @@ def mark_auto_as_watched(item):
             # check for next Episode
             if next_episode and sync and time_from_end >= difference:
                 nextdialog = NextDialog(ND, config.get_runtime_path())
-                while platformtools.is_playing() and not nextdialog.is_exit():
-                    xbmc.sleep(100)
-                if nextdialog.continuewatching:
-                    next_episode.next_ep = True
-                    xbmc.Player().stop()
-                nextdialog.close()
+                try:
+                    while platformtools.is_playing() and not nextdialog.is_exit():
+                        if monitor.waitForAbort(0.1):
+                            break
+                    if nextdialog.continuewatching:
+                        next_episode.next_ep = True
+                        xbmc.Player().stop()
+                finally:
+                    nextdialog.close()
                 break
 
-            xbmc.sleep(1000)
+            if monitor.waitForAbort(1):
+                break
 
 
         # Silent sync with Trakt
         if sync and config.get_setting("trakt_sync"): sync_trakt_kodi()
 
         while platformtools.is_playing():
-            xbmc.sleep(300)
+            if monitor.waitForAbort(0.3):
+                break
 
         if (marked and total_time < 20) or not marked:
             platformtools.set_played_time(item.clone(played_time=actual_time))
@@ -98,8 +106,8 @@ def mark_auto_as_watched(item):
 
         if next_episode and next_episode.next_ep and config.get_setting('next_ep') < 3:
             from platformcode.launcher import run
-            xbmc.sleep(1000)
-            run(next_episode)
+            if not monitor.waitForAbort(1):
+                run(next_episode)
 
         db.close()
 
@@ -125,7 +133,7 @@ def sync_trakt_addon(path_folder):
                  "special://home/addons/script.trakt/"]
 
         for path in paths:
-            sys.path.append(xbmc.translatePath(path))
+            sys.path.append(config.translate_path(path))
 
         # the series seen is obtained
         try:
@@ -568,8 +576,10 @@ def update(folder_content=config.get_setting("folder_tvshows"), folder=""):
         if videolibrarypath.startswith("special:") or not scrapertools.find_single_match(update_path, r'(^\w+:\/\/)'):
             payload["params"] = {"directory": update_path}
 
+    monitor = xbmc.Monitor()
     while xbmc.getCondVisibility('Library.IsScanningVideo()'):
-        xbmc.sleep(500)
+        if monitor.waitForAbort(0.5):
+            break
 
     data = get_data(payload)
 
@@ -618,13 +628,14 @@ def set_content(content_type, silent=False, custom=False):
         scraper.append(r['name'])
         values.append(r['addonid'])
     if not custom:
-        if content_type == 'movie':
-            if PY3:
-                seleccion = values.index('metadata.themoviedb.org.python')
-            else:
-                seleccion = values.index('metadata.themoviedb.org')
-        else:
-            seleccion = values.index('metadata.tvshows.themoviedb.org.python')
+        preferred = (
+            ('metadata.themoviedb.org.python', 'metadata.themoviedb.org')
+            if content_type == 'movie'
+            else ('metadata.tvshows.themoviedb.org.python', 'metadata.tvshows.themoviedb.org')
+        )
+        seleccion = next((values.index(s) for s in preferred if s in values), -1)
+        if seleccion == -1 and scraper:
+            seleccion = platformtools.dialog_select(config.get_localized_string(70094 if content_type == 'movie' else 70107), scraper)
     else:
         seleccion = platformtools.dialog_select(config.get_localized_string(70094 if content_type == 'movie' else 70107), scraper)
 
@@ -686,36 +697,26 @@ def set_content(content_type, silent=False, custom=False):
         continuar = False
 
         # We set strContent, strScraper, scanRecursive and strSettings
-        if content_type == 'movie':
-            strContent = 'movies'
-            scanRecursive = 2147483647
-            strScraper = values[seleccion]
-            path_settings = xbmc.translatePath("special://profile/addon_data/{}/settings.xml".format(strScraper))
-            if not os.path.exists(path_settings):
-                logger.debug("%s: %s" % (content_type, path_settings + " doesn't exist"))
-                return continuar
-            settings_data = filetools.read(path_settings)
-            strSettings = ' '.join(settings_data.split()).replace("> <", "><")
-            strSettings = strSettings.replace("\"","\'")
-            strActualizar = "Do you want to set this Scraper in Spanish as the default option for movies?"
-            if not videolibrarypath.endswith(sep):
-                videolibrarypath += sep
-            strPath = videolibrarypath + config.get_setting("folder_movies") + sep
+        is_movie = (content_type == 'movie')
+        strContent = 'movies' if is_movie else 'tvshows'
+        scanRecursive = 2147483647 if is_movie else 0
+        strScraper = values[seleccion]
+        path_settings = config.translate_path("special://profile/addon_data/{}/settings.xml".format(strScraper))
+        if os.path.exists(path_settings):
+            settings_data = filetools.read(path_settings) or ""
+            strSettings = ' '.join(settings_data.split()).replace("> <", "><").replace("\"", "'")
         else:
-            strContent = 'tvshows'
-            scanRecursive = 0
-            strScraper = values[seleccion]
-            path_settings = xbmc.translatePath("special://profile/addon_data/{}/settings.xml".format(strScraper))
-            if not os.path.exists(path_settings):
-                logger.debug("%s: %s" % (content_type, path_settings + " doesn't exist"))
-                return continuar
-            settings_data = filetools.read(path_settings)
-            strSettings = ' '.join(settings_data.split()).replace("> <", "><")
-            strSettings = strSettings.replace("\"","\'")
-            strActualizar = "Do you want to configure this Scraper in Spanish as a default option for series?"
-            if not videolibrarypath.endswith(sep):
-                videolibrarypath += sep
-            strPath = videolibrarypath + config.get_setting("folder_tvshows") + sep
+            logger.debug("%s: %s (using default scraper settings)" % (content_type, path_settings))
+            strSettings = ""
+        strActualizar = (
+            "Do you want to set this Scraper in Spanish as the default option for movies?"
+            if is_movie else
+            "Do you want to configure this Scraper in Spanish as a default option for series?"
+        )
+        if not videolibrarypath.endswith(sep):
+            videolibrarypath += sep
+        folder_key = "folder_movies" if is_movie else "folder_tvshows"
+        strPath = videolibrarypath + config.get_setting(folder_key) + sep
 
         logger.debug("%s: %s" % (content_type, strPath))
         # We check if strPath already exists in the DB to avoid duplicates
@@ -750,13 +751,16 @@ def set_content(content_type, silent=False, custom=False):
             msg_text = config.get_localized_string(60055)
 
     if not continuar:
-        heading = config.get_localized_string(70102) % content_type
+        tpl = config.get_localized_string(70102)
+        heading = tpl % content_type if "%s" in tpl else "%s %s" % (tpl, content_type)
     elif content_type == 'tvshow' and not xbmc.getCondVisibility(
             'System.HasAddon(metadata.tvshows.themoviedb.org)'):
-        heading = config.get_localized_string(70103) % content_type
+        tpl = config.get_localized_string(70103)
+        heading = tpl % content_type if "%s" in tpl else "%s %s" % (tpl, content_type)
         msg_text = config.get_localized_string(60058)
     else:
-        heading = config.get_localized_string(70103) % content_type
+        tpl = config.get_localized_string(70103)
+        heading = tpl % content_type if "%s" in tpl else "%s %s" % (tpl, content_type)
         msg_text = config.get_localized_string(70104)
 
     logger.debug("%s: %s" % (heading, msg_text))
@@ -779,106 +783,107 @@ def update_db(old_path, new_path, old_movies_folder, new_movies_folder, old_tvsh
         return path
 
     logger.debug()
+    monitor = xbmc.Monitor()
+    try:
+        sql_old_path = old_path
+        if sql_old_path.startswith("special://"):
+            sql_old_path = sql_old_path.replace('/profile/', '/%/').replace('/home/userdata/', '/%/')
+            sep = '/'
+        elif '://' in sql_old_path:
+            sep = '/'
+        else: sep = os.sep
+        if not sql_old_path.endswith(sep):
+            sql_old_path += sep
 
-    sql_old_path = old_path
-    if sql_old_path.startswith("special://"):
-        sql_old_path = sql_old_path.replace('/profile/', '/%/').replace('/home/userdata/', '/%/')
-        sep = '/'
-    elif '://' in sql_old_path:
-        sep = '/'
-    else: sep = os.sep
-    if not sql_old_path.endswith(sep):
-        sql_old_path += sep
-
-    logger.debug('sql_old_path: ' + sql_old_path)
-    # search MAIN path in the DB
-    sql = 'SELECT idPath, strPath FROM path where strPath LIKE "%s"' % sql_old_path
-    logger.debug('sql: ' + sql)
-    nun_records, records = execute_sql_kodi(sql)
-
-    # change main path
-    if records:
-        idPath = records[0][0]
-        strPath = path_replace(records[0][1], old_path, new_path)
-        sql = 'UPDATE path SET strPath="%s" WHERE idPath=%s' % (strPath, idPath)
-        logger.debug('sql: ' + sql)
-        nun_records, records = execute_sql_kodi(sql)
-    else:
-        progress.update(100)
-        xbmc.sleep(1000)
-        progress.close()
-        return
-
-    p = 80
-    progress.update(p, config.get_localized_string(20000), config.get_localized_string(80013))
-
-    for OldFolder, NewFolder in [[old_movies_folder, new_movies_folder], [old_tvshows_folder, new_tvshows_folder]]:
-        sql_old_folder = sql_old_path + OldFolder
-        if not sql_old_folder.endswith(sep): sql_old_folder += sep
-
-        # Search Main Sub Folder
-        sql = 'SELECT idPath, strPath FROM path where strPath LIKE "%s"' % sql_old_folder
+        logger.debug('sql_old_path: ' + sql_old_path)
+        # search MAIN path in the DB
+        sql = 'SELECT idPath, strPath FROM path where strPath LIKE "%s"' % sql_old_path
         logger.debug('sql: ' + sql)
         nun_records, records = execute_sql_kodi(sql)
 
-        # Change Main Sub Folder
+        # change main path
         if records:
-            for record in records:
-                idPath = record[0]
-                strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
-                sql = 'UPDATE path SET strPath="%s" WHERE idPath=%s' % (strPath, idPath)
-                logger.debug('sql: ' + sql)
-                nun_records, records = execute_sql_kodi(sql)
-
-        # Search if Sub Folder exixt in all paths
-        sql_old_folder += '%'
-        sql = 'SELECT idPath, strPath FROM path where strPath LIKE "%s"' % sql_old_folder
-        logger.debug('sql: ' + sql)
-        nun_records, records = execute_sql_kodi(sql)
-
-        #Change Sub Folder in all paths
-        if records:
-            for record in records:
-                idPath = record[0]
-                strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
-                sql = 'UPDATE path SET strPath="%s" WHERE idPath=%s' % (strPath, idPath)
-                logger.debug('sql: ' + sql)
-                nun_records, records = execute_sql_kodi(sql)
-
-
-        if OldFolder == old_movies_folder:
-            # if is Movie Folder
-            # search and modify in "movie"
-            sql = 'SELECT idMovie, c22 FROM movie where c22 LIKE "%s"' % sql_old_folder
+            idPath = records[0][0]
+            strPath = path_replace(records[0][1], old_path, new_path)
+            sql = 'UPDATE path SET strPath="%s" WHERE idPath=%s' % (strPath, idPath)
             logger.debug('sql: ' + sql)
             nun_records, records = execute_sql_kodi(sql)
-            if records:
-                for record in records:
-                    idMovie = record[0]
-                    strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
-                    sql = 'UPDATE movie SET c22="%s" WHERE idMovie=%s' % (strPath, idMovie)
-                    logger.debug('sql: ' + sql)
-                    nun_records, records = execute_sql_kodi(sql)
         else:
-            # if is TV Show Folder
-            # search and modify in "episode"
-            sql = 'SELECT idEpisode, c18 FROM episode where c18 LIKE "%s"' % sql_old_folder
-            logger.debug('sql: ' + sql)
-            nun_records, records = execute_sql_kodi(sql)
-            if records:
-                for record in records:
-                    idEpisode = record[0]
-                    strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
-                    sql = 'UPDATE episode SET c18="%s" WHERE idEpisode=%s' % (strPath, idEpisode)
-                    logger.debug('sql: ' + sql)
-                    nun_records, records = execute_sql_kodi(sql)
-        p += 5
+            progress.update(100)
+            monitor.waitForAbort(1)
+            return
+
+        p = 80
         progress.update(p, config.get_localized_string(20000), config.get_localized_string(80013))
 
-    progress.update(100)
-    xbmc.sleep(1000)
-    progress.close()
-    xbmc.executebuiltin('ReloadSkin()')
+        for OldFolder, NewFolder in [[old_movies_folder, new_movies_folder], [old_tvshows_folder, new_tvshows_folder]]:
+            sql_old_folder = sql_old_path + OldFolder
+            if not sql_old_folder.endswith(sep): sql_old_folder += sep
+
+            # Search Main Sub Folder
+            sql = 'SELECT idPath, strPath FROM path where strPath LIKE "%s"' % sql_old_folder
+            logger.debug('sql: ' + sql)
+            nun_records, records = execute_sql_kodi(sql)
+
+            # Change Main Sub Folder
+            if records:
+                for record in records:
+                    idPath = record[0]
+                    strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
+                    sql = 'UPDATE path SET strPath="%s" WHERE idPath=%s' % (strPath, idPath)
+                    logger.debug('sql: ' + sql)
+                    nun_records, records = execute_sql_kodi(sql)
+
+            # Search if Sub Folder exixt in all paths
+            sql_old_folder += '%'
+            sql = 'SELECT idPath, strPath FROM path where strPath LIKE "%s"' % sql_old_folder
+            logger.debug('sql: ' + sql)
+            nun_records, records = execute_sql_kodi(sql)
+
+            #Change Sub Folder in all paths
+            if records:
+                for record in records:
+                    idPath = record[0]
+                    strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
+                    sql = 'UPDATE path SET strPath="%s" WHERE idPath=%s' % (strPath, idPath)
+                    logger.debug('sql: ' + sql)
+                    nun_records, records = execute_sql_kodi(sql)
+
+
+            if OldFolder == old_movies_folder:
+                # if is Movie Folder
+                # search and modify in "movie"
+                sql = 'SELECT idMovie, c22 FROM movie where c22 LIKE "%s"' % sql_old_folder
+                logger.debug('sql: ' + sql)
+                nun_records, records = execute_sql_kodi(sql)
+                if records:
+                    for record in records:
+                        idMovie = record[0]
+                        strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
+                        sql = 'UPDATE movie SET c22="%s" WHERE idMovie=%s' % (strPath, idMovie)
+                        logger.debug('sql: ' + sql)
+                        nun_records, records = execute_sql_kodi(sql)
+            else:
+                # if is TV Show Folder
+                # search and modify in "episode"
+                sql = 'SELECT idEpisode, c18 FROM episode where c18 LIKE "%s"' % sql_old_folder
+                logger.debug('sql: ' + sql)
+                nun_records, records = execute_sql_kodi(sql)
+                if records:
+                    for record in records:
+                        idEpisode = record[0]
+                        strPath = path_replace(record[1], filetools.join(old_path, OldFolder), filetools.join(new_path, NewFolder))
+                        sql = 'UPDATE episode SET c18="%s" WHERE idEpisode=%s' % (strPath, idEpisode)
+                        logger.debug('sql: ' + sql)
+                        nun_records, records = execute_sql_kodi(sql)
+            p += 5
+            progress.update(p, config.get_localized_string(20000), config.get_localized_string(80013))
+
+        progress.update(100)
+        monitor.waitForAbort(1)
+        xbmc.executebuiltin('ReloadSkin()')
+    finally:
+        progress.close()
 
 
 def clean(path_list=[]):
@@ -897,91 +902,90 @@ def clean(path_list=[]):
 
     logger.debug()
 
-    progress = platformtools.dialog_progress_bg(config.get_localized_string(20000), config.get_localized_string(80025))
-    progress.update(0)
+    with platformtools.progress_dialog(config.get_localized_string(20000), config.get_localized_string(80025), background=True) as progress:
+        progress.update(0)
 
-    # if the path list is empty, clean the entire video library
-    if not path_list:
-        logger.debug('the path list is empty, clean the entire video library')
-        if not config.get_setting("videolibrary_kodi"):
-            sql_path, sep = sql_format(config.get_setting("videolibrarypath"))
-            if not sql_path.endswith(sep): sql_path += sep
-            sql = 'SELECT idPath FROM path where strPath LIKE "%s"' % sql_path
-            logger.debug('sql: ' + sql)
-            nun_records, records = execute_sql_kodi(sql)
-            if records:
-                idPath = records[0][0]
-                sql = 'DELETE from path WHERE idPath=%s' % idPath
+        # if the path list is empty, clean the entire video library
+        if not path_list:
+            logger.debug('the path list is empty, clean the entire video library')
+            if not config.get_setting("videolibrary_kodi"):
+                sql_path, sep = sql_format(config.get_setting("videolibrarypath"))
+                if not sql_path.endswith(sep): sql_path += sep
+                sql = 'SELECT idPath FROM path where strPath LIKE "%s"' % sql_path
                 logger.debug('sql: ' + sql)
                 nun_records, records = execute_sql_kodi(sql)
-                sql = 'DELETE from path WHERE idParentPath=%s' % idPath
-                logger.debug('sql: ' + sql)
-                nun_records, records = execute_sql_kodi(sql)
+                if records:
+                    idPath = records[0][0]
+                    sql = 'DELETE from path WHERE idPath=%s' % idPath
+                    logger.debug('sql: ' + sql)
+                    nun_records, records = execute_sql_kodi(sql)
+                    sql = 'DELETE from path WHERE idParentPath=%s' % idPath
+                    logger.debug('sql: ' + sql)
+                    nun_records, records = execute_sql_kodi(sql)
 
-        from core import videolibrarytools
-        for path, folders, files in filetools.walk(videolibrarytools.MOVIES_PATH):
-            for folder in folders:
-                path_list.append(filetools.join(config.get_setting("videolibrarypath"), videolibrarytools.FOLDER_MOVIES, folder))
+            from core import videolibrarytools
+            for path, folders, files in filetools.walk(videolibrarytools.MOVIES_PATH):
+                for folder in folders:
+                    path_list.append(filetools.join(config.get_setting("videolibrarypath"), videolibrarytools.FOLDER_MOVIES, folder))
 
-        for path, folders, files in filetools.walk(videolibrarytools.TVSHOWS_PATH):
-            for folder in folders:
-                tvshow_nfo = filetools.join(path, folder, "tvshow.nfo")
-                if filetools.exists(tvshow_nfo):
-                    path_list.append(filetools.join(config.get_setting("videolibrarypath"), videolibrarytools.FOLDER_TVSHOWS, folder))
+            for path, folders, files in filetools.walk(videolibrarytools.TVSHOWS_PATH):
+                for folder in folders:
+                    tvshow_nfo = filetools.join(path, folder, "tvshow.nfo")
+                    if filetools.exists(tvshow_nfo):
+                        path_list.append(filetools.join(config.get_setting("videolibrarypath"), videolibrarytools.FOLDER_TVSHOWS, folder))
 
-    logger.debug('path_list: ' + str(path_list))
-    if path_list: t = float(100) / len(path_list)
-    for i, path in enumerate(path_list):
-        progress.update(int(math.ceil((i + 1) * t)))
+        logger.debug('path_list: ' + str(path_list))
+        if path_list: t = float(100) / len(path_list)
+        for i, path in enumerate(path_list):
+            progress.update(int(math.ceil((i + 1) * t)))
 
-        if not path:
-            continue
-
-        sql_path, sep = sql_format(path)
-        if filetools.isdir(path) and not sql_path.endswith(sep): sql_path += sep
-        logger.debug('path: ' + path)
-        logger.debug('sql_path: ' + sql_path)
-
-        if filetools.isdir(path):
-            # search movie in the DB
-            sql = 'SELECT idMovie FROM movie where c22 LIKE "%s"' % (sql_path + '%')
-            logger.debug('sql: ' + sql)
-            nun_records, records = execute_sql_kodi(sql)
-            # delete movie
-            if records:
-                payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveMovie", "id": 1, "params": {"movieid": records[0][0]}}
-                data = get_data(payload)
+            if not path:
                 continue
-            # search TV show in the DB
-            sql = 'SELECT idShow FROM tvshow_view where strPath LIKE "%s"' % sql_path
-            logger.debug('sql: ' + sql)
-            nun_records, records = execute_sql_kodi(sql)
-            # delete TV show
-            if records:
-                payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveTVShow", "id": 1, "params": {"tvshowid": records[0][0]}}
-                data = get_data(payload)
-        elif config.get_setting("folder_movies") in sql_path:
-            # search movie in the DB
-            sql = 'SELECT idMovie FROM movie where c22 LIKE "%s"' % sql_path
-            logger.debug('sql: ' + sql)
-            nun_records, records = execute_sql_kodi(sql)
-            # delete movie
-            if records:
-                payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveMovie", "id": 1, "params": {"movieid": records[0][0]}}
-                data = get_data(payload)
-        else:
-            # search episode in the DB
-            sql = 'SELECT idEpisode FROM episode where c18 LIKE "%s"' % sql_path
-            logger.debug('sql: ' + sql)
-            nun_records, records = execute_sql_kodi(sql)
-            # delete episode
-            if records:
-                payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveEpisode", "id": 1, "params": {"episodeid": records[0][0]}}
-                data = get_data(payload)
 
-    progress.update(100)
-    xbmc.sleep(1000)
-    progress.close()
+            sql_path, sep = sql_format(path)
+            if filetools.isdir(path) and not sql_path.endswith(sep): sql_path += sep
+            logger.debug('path: ' + path)
+            logger.debug('sql_path: ' + sql_path)
+
+            if filetools.isdir(path):
+                # search movie in the DB
+                sql = 'SELECT idMovie FROM movie where c22 LIKE "%s"' % (sql_path + '%')
+                logger.debug('sql: ' + sql)
+                nun_records, records = execute_sql_kodi(sql)
+                # delete movie
+                if records:
+                    payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveMovie", "id": 1, "params": {"movieid": records[0][0]}}
+                    data = get_data(payload)
+                    continue
+                # search TV show in the DB
+                sql = 'SELECT idShow FROM tvshow_view where strPath LIKE "%s"' % sql_path
+                logger.debug('sql: ' + sql)
+                nun_records, records = execute_sql_kodi(sql)
+                # delete TV show
+                if records:
+                    payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveTVShow", "id": 1, "params": {"tvshowid": records[0][0]}}
+                    data = get_data(payload)
+            elif config.get_setting("folder_movies") in sql_path:
+                # search movie in the DB
+                sql = 'SELECT idMovie FROM movie where c22 LIKE "%s"' % sql_path
+                logger.debug('sql: ' + sql)
+                nun_records, records = execute_sql_kodi(sql)
+                # delete movie
+                if records:
+                    payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveMovie", "id": 1, "params": {"movieid": records[0][0]}}
+                    data = get_data(payload)
+            else:
+                # search episode in the DB
+                sql = 'SELECT idEpisode FROM episode where c18 LIKE "%s"' % sql_path
+                logger.debug('sql: ' + sql)
+                nun_records, records = execute_sql_kodi(sql)
+                # delete episode
+                if records:
+                    payload = {"jsonrpc": "2.0", "method": "VideoLibrary.RemoveEpisode", "id": 1, "params": {"episodeid": records[0][0]}}
+                    data = get_data(payload)
+
+        progress.update(100)
+        xbmc.Monitor().waitForAbort(1)
 
 
 def check_db(code):
@@ -991,7 +995,7 @@ def check_db(code):
         logger.debug('sql: ' + sql)
         nun_records, records = execute_sql_kodi(sql)
         if records:
-            path_list += [xbmc.translatePath(r[0]) for r in records]
+            path_list += [config.translate_path(r[0]) for r in records]
     return path_list
 
 
@@ -1012,14 +1016,15 @@ def execute_sql_kodi(sql):
 
     # We look for the archive of the video database according to the version of kodi
     video_db = config.get_platform(True)['video_db']
+    db_dir = config.translate_path("special://userdata/Database")
     if video_db:
-        file_db = filetools.join(xbmc.translatePath("special://userdata/Database"), video_db)
+        file_db = filetools.join(db_dir, video_db)
 
     # alternative method to locate the database
     if not file_db or not filetools.exists(file_db):
         file_db = ""
-        for f in filetools.listdir(xbmc.translatePath("special://userdata/Database")):
-            path_f = filetools.join(xbmc.translatePath("special://userdata/Database"), f)
+        for f in filetools.listdir(db_dir):
+            path_f = filetools.join(db_dir, f)
 
             if filetools.isfile(path_f) and f.lower().startswith('myvideos') and f.lower().endswith('.db'):
                 file_db = path_f
@@ -1072,7 +1077,7 @@ def check_sources(new_movies_path='', new_tvshows_path=''):
     new_movies_path = format_path(new_movies_path)
     new_tvshows_path = format_path(new_tvshows_path)
 
-    SOURCES_PATH = xbmc.translatePath("special://userdata/sources.xml")
+    SOURCES_PATH = config.translate_path("special://userdata/sources.xml")
     if filetools.isfile(SOURCES_PATH):
         xmldoc = minidom.parse(SOURCES_PATH)
 
@@ -1099,7 +1104,7 @@ def check_sources(new_movies_path='', new_tvshows_path=''):
 def update_sources(new='', old=''):
     if new == old: return
 
-    SOURCES_PATH = xbmc.translatePath("special://userdata/sources.xml")
+    SOURCES_PATH = config.translate_path("special://userdata/sources.xml")
     if filetools.isfile(SOURCES_PATH):
         xmldoc = minidom.parse(SOURCES_PATH)
     else:

@@ -3,7 +3,6 @@
 
 import base64, json, os, re, ssl, tempfile, threading, time, traceback, uuid
 import urllib.parse
-import cloudscraper
 
 from platformcode import logger
 
@@ -183,7 +182,8 @@ def _tls_cache_save(cand):
 
 def _build_vidxgo_session(cand):
     _, ciphers, ver, curve = cand
-    s = cloudscraper.create_scraper()
+    from core import js_runtime
+    s = js_runtime.create_cloudscraper_session()
     ad = _make_tls_adapter(ciphers, ver, curve)
     if ad is not None:
         s.mount('https://', ad)
@@ -206,10 +206,21 @@ def _vidxgo_session():
     return _build_vidxgo_session(_TLS['mode'] or _TLS_CANDIDATES[0])
 
 
-def _vidxgo_resolve(url_candidates, headers):
+def _is_aborted():
+    try:
+        import xbmc
+        return xbmc.Monitor().abortRequested()
+    except Exception:
+        return False
+
+
+def _vidxgo_resolve(url_candidates, headers, timeout=(5, 8), max_total_time=15.0):
     saved = _tls_cache_load()
     tried_full = False
+    deadline = time.monotonic() + max_total_time
     while True:
+        if _is_aborted() or time.monotonic() >= deadline:
+            return None, None, None
         if saved:
             order = [saved]
         else:
@@ -221,10 +232,15 @@ def _vidxgo_resolve(url_candidates, headers):
         was_cached = saved is not None
         saved = None
         for cand in order:
+            if _is_aborted() or time.monotonic() >= deadline:
+                logger.info('vidxgo resolve: interrotto per deadline/abort')
+                return None, None, None
             s = _build_vidxgo_session(cand)
             for u in url_candidates:
+                if _is_aborted() or time.monotonic() >= deadline:
+                    return None, None, None
                 try:
-                    r = s.get(u, headers=headers, timeout=10)
+                    r = s.get(u, headers=headers, timeout=timeout)
                     if r.status_code == 200:
                         _TLS['mode'] = cand
                         _TLS['session'] = s
@@ -835,7 +851,7 @@ def extract_m3u8_from_embed(session, embed_url, referer=None):
         'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate',
         'Sec-Fetch-Site': 'same-origin', 'Upgrade-Insecure-Requests': '1',
     }
-    resp = session.get(embed_url, headers=headers, timeout=10)
+    resp = session.get(embed_url, headers=headers, timeout=(5, 8))
     if resp.status_code != 200:
         raise Exception('Embed page returned %s' % resp.status_code)
     blobs = _decode_xor_blocks(resp.text)
@@ -1020,7 +1036,7 @@ def get_video_url(page_url, premium=False, user='', password='', video_password=
         except Exception:
             logger.error('vidxgo resolve failed: ' + traceback.format_exc())
 
-        if not stream_url and not is_episode:
+        if not stream_url and not is_episode and not _is_aborted():
             eps = _tv_default_episode(token)
             if eps:
                 s0, e0 = eps
@@ -1052,7 +1068,7 @@ def get_video_url(page_url, premium=False, user='', password='', video_password=
                 except Exception:
                     logger.error('vidxgo heal retry failed: ' + traceback.format_exc())
 
-        if not stream_url:
+        if not stream_url and not _is_aborted():
             try:
                 stream_url = extract_m3u8_from_embed(_vidxgo_session(), page_url,
                                                      referer=REF_SITE + '/')

@@ -77,7 +77,7 @@ def limpia_nombre_caracteres_especiales(s):
     badchars = '\\/:*?\"<>|'
     for c in badchars:
         s = s.replace(c, '')
-        return s
+    return s
 
 
 def limpia_nombre_sin_acentos(s):
@@ -86,7 +86,7 @@ def limpia_nombre_sin_acentos(s):
     for key, value in entitydefs3.items():
         for c in key:
             s = s.replace(c, value)
-            return s
+    return s
 
 
 def limpia_nombre_excepto_1(s):
@@ -890,7 +890,7 @@ def episodio_ya_descargado(show_title, episode_title):
 
     for fichero in ficheros:
         # logger.info("fichero="+fichero)
-        if fichero.lower().startswith(show_title.lower()) and scrapertools.find_single_match(fichero, "(\d+x\d+)") == episode_title:
+        if fichero.lower().startswith(show_title.lower()) and scrapertools.find_single_match(fichero, r"(\d+x\d+)") == episode_title:
             logger.info("found!")
             return True
 

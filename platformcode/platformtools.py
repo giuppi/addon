@@ -18,6 +18,7 @@ else:
 
 
 import os, xbmc, xbmcgui, xbmcplugin
+from contextlib import contextmanager
 from past.utils import old_div
 from channelselector import get_thumb
 from core import scrapertools
@@ -89,8 +90,17 @@ def dialog_progress_bg(heading, message=""):
         dialog = xbmcgui.DialogProgressBG()
         dialog.create(heading, message)
         return dialog
-    except:
+    except Exception:
         return dialog_progress(heading, message)
+
+
+@contextmanager
+def progress_dialog(heading, message="", background=False):
+    dialog = dialog_progress_bg(heading, message) if background else dialog_progress(heading, message)
+    try:
+        yield dialog
+    finally:
+        dialog.close()
 
 
 def dialog_input(default="", heading="", hidden=False):
@@ -372,15 +382,6 @@ def render_items(itemlist, parent_item):
         if config.get_setting("player_mode") == 1 and item.action == "play" and not item.nfo:
             listitem.setProperty('IsPlayable', 'true')
 
-        if item.infoLabels.get('castandrole'):
-            try:
-                cast = [{'name':c[0], 'role':c[1], 'thumbnail':c[2], 'order':c[3]} for c in item.infoLabels.get("castandrole", [])]
-                cast.sort(key=lambda c: c['order'])
-                listitem.setCast(cast)
-                del item.infoLabels['castandrole']
-            except:
-                pass
-
         set_infolabels(listitem, item)
 
         # context menu
@@ -397,7 +398,7 @@ def render_items(itemlist, parent_item):
 
     r_list = []
 
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(itemlist)))) as executor:
         searchList = [executor.submit(setItem, i, item, parent_item) for i, item in enumerate(itemlist)]
         for res in futures.as_completed(searchList):
             r_list.append(res.result())
@@ -541,7 +542,7 @@ def get_view_mode(item, parent_item):
 
 def set_view_mode(url, mode):
     import re
-    find = re.findall('(%\d\w)', url, flags=re.DOTALL)
+    find = re.findall(r'(%\d\w)', url, flags=re.DOTALL)
     for f in find:
         url = url.replace(f, f.lower())
 
@@ -552,14 +553,15 @@ def set_view_mode(url, mode):
 
         # We look for the archive of the video database according to the version of kodi
         view_db = config.get_platform(True)['view_db']
+        db_dir = config.translate_path("special://userdata/Database")
         if view_db:
-            file_db = filetools.join(xbmc.translatePath("special://userdata/Database"), view_db)
+            file_db = filetools.join(db_dir, view_db)
 
         # alternative method to locate the database
         if not file_db or not filetools.exists(file_db):
             file_db = ""
-            for f in filetools.listdir(xbmc.translatePath("special://userdata/Database")):
-                path_f = filetools.join(xbmc.translatePath("special://userdata/Database"), f)
+            for f in filetools.listdir(db_dir):
+                path_f = filetools.join(db_dir, f)
 
                 if filetools.isfile(path_f) and f.lower().startswith('viewmodes') and f.lower().endswith('.db'):
                     file_db = path_f
@@ -567,49 +569,228 @@ def set_view_mode(url, mode):
         try:
             import sqlite3
             return sqlite3.connect(file_db)
-        except:
+        except Exception:
             return None
 
-    def execute_sql(conn, sql):
+    def execute_sql(conn, sql, params=()):
         cursor = conn.cursor()
-        cursor.execute(sql)
+        cursor.execute(sql, params)
         conn.commit()
-
         return cursor.fetchall()
 
     conn = get_connection()
     if conn:
         skin_name = config.get_skin()
         try:
-            sql = 'select idView from view where (path="{}{}" and skin="{}")'.format(sys.argv[0], url, skin_name)
-            records = execute_sql(conn, sql)
+            full_path = "%s%s" % (sys.argv[0], url)
+            records = execute_sql(
+                conn,
+                "SELECT idView FROM view WHERE path=? AND skin=?",
+                (full_path, skin_name),
+            )
             if records:
-                # from core.support import dbg;dbg()
-                sql = 'update view set viewMode={} where idView={}'.format(mode, records[0][0])
-                records = execute_sql(conn, sql)
+                execute_sql(
+                    conn,
+                    "UPDATE view SET viewMode=? WHERE idView=?",
+                    (mode, records[0][0]),
+                )
             else:
-                # from core.support import dbg;dbg()
-                sql = 'INSERT INTO view (window, path, viewMode, sortMethod, sortOrder, sortAttributes, skin) VALUES ' \
-                    '(10025, "{}{}", {}, 0, 1, 0, "{}")'.format(sys.argv[0], url, mode, skin_name)
-                records = execute_sql(conn, sql)
-        except:
+                execute_sql(
+                    conn,
+                    "INSERT INTO view (window, path, viewMode, sortMethod, sortOrder, sortAttributes, skin) "
+                    "VALUES (10025, ?, ?, 0, 1, 0, ?)",
+                    (full_path, mode, skin_name),
+                )
+        except Exception:
             pass
-        conn.close()
+        finally:
+            conn.close()
+
+
+def _to_int(val):
+    if val in (None, ""):
+        return None
+    try:
+        return int(str(val).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_float(val):
+    if val in (None, ""):
+        return None
+    try:
+        return float(str(val).replace(",", ".").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def _to_str_list(val):
+    if not val:
+        return []
+    if isinstance(val, (list, tuple)):
+        return [str(v).strip() for v in val if str(v).strip()]
+    return [s.strip() for s in str(val).split(",") if s.strip()]
+
+
+def _apply_video_infotag(listitem, info):
+    """Populate Kodi 20+ InfoTagVideo fields and cast safely."""
+    tag = listitem.getVideoInfoTag()
+    str_setters = (
+        ("title", "setTitle"),
+        ("episode_title", "setTitle"),
+        ("originaltitle", "setOriginalTitle"),
+        ("plot", "setPlot"),
+        ("plotoutline", "setPlotOutline"),
+        ("tagline", "setTagline"),
+        ("premiered", "setPremiered"),
+        ("aired", "setFirstAired"),
+        ("dateadded", "setDateAdded"),
+        ("release_date", "setDateAdded"),
+        ("tvshowtitle", "setTvShowTitle"),
+        ("status", "setTvShowStatus"),
+        ("mediatype", "setMediaType"),
+        ("mpaa", "setMpaa"),
+        ("sorttitle", "setSortTitle"),
+        ("trailer", "setTrailer"),
+        ("imdbnumber", "setIMDBNumber"),
+        ("imdb_id", "setIMDBNumber"),
+        ("lastplayed", "setLastPlayed"),
+        ("last_air_date", "setLastPlayed"),
+        ("episodeguide", "setEpisodeGuide"),
+        ("episode_plot", "setEpisodeGuide"),
+        ("set", "setSet"),
+        ("setoverview", "setSetOverview"),
+        ("poster_path", "setPath"),
+        ("code", "setProductionCode"),
+        ("tmdb_id", "setProductionCode"),
+    )
+    applied_title = False
+    for key, method in str_setters:
+        if key == "episode_title" and applied_title:
+            continue
+        val = info.get(key)
+        if val not in (None, "") and hasattr(tag, method):
+            try:
+                getattr(tag, method)(str(val))
+                if key == "title":
+                    applied_title = True
+            except Exception:
+                pass
+
+    int_setters = (
+        ("year", "setYear"),
+        ("votes", "setVotes"),
+        ("episode_vote_count", "setVotes"),
+        ("userrating", "setUserRating"),
+        ("duration", "setDuration"),
+        ("season", "setSeason"),
+        ("episode", "setEpisode"),
+        ("sortseason", "setSortSeason"),
+        ("sortepisode", "setSortEpisode"),
+        ("dbid", "setDbId"),
+        ("playcount", "setPlaycount"),
+        ("top250", "setTop250"),
+        ("tracknumber", "setTrackNumber"),
+        ("setid", "setSetId"),
+    )
+    for key, method in int_setters:
+        parsed = _to_int(info.get(key))
+        if parsed is not None and hasattr(tag, method):
+            try:
+                getattr(tag, method)(parsed)
+            except Exception:
+                pass
+
+    rating = _to_float(info.get("rating") if info.get("rating") not in (None, "") else info.get("episode_vote_average"))
+    if rating is not None and hasattr(tag, "setRating"):
+        try:
+            tag.setRating(rating)
+        except Exception:
+            pass
+
+    list_setters = (
+        ("genre", "setGenres"),
+        ("country", "setCountries"),
+        ("studio", "setStudios"),
+        ("director", "setDirectors"),
+        ("writer", "setWriters"),
+        ("credits", "setWriters"),
+        ("tag", "setTags"),
+        ("showlink", "setShowLinks"),
+    )
+    for key, method in list_setters:
+        vals = _to_str_list(info.get(key))
+        if vals and hasattr(tag, method):
+            try:
+                getattr(tag, method)(vals)
+            except Exception:
+                pass
+
+    unique_ids = {}
+    if info.get("imdb_id") or info.get("imdbnumber"):
+        unique_ids["imdb"] = str(info.get("imdb_id") or info.get("imdbnumber"))
+    if info.get("tmdb_id"):
+        unique_ids["tmdb"] = str(info.get("tmdb_id"))
+    if unique_ids and hasattr(tag, "setUniqueIDs"):
+        try:
+            tag.setUniqueIDs(unique_ids, "tmdb" if "tmdb" in unique_ids else "imdb")
+        except Exception:
+            pass
+
+    cast_raw = info.get("castandrole")
+    if cast_raw and hasattr(tag, "setCast") and hasattr(xbmc, "Actor"):
+        try:
+            sorted_cast = sorted(
+                cast_raw,
+                key=lambda c: c[3] if isinstance(c, (list, tuple)) and len(c) > 3 else 0,
+            )
+            actors = [
+                xbmc.Actor(
+                    str(c[0]),
+                    str(c[1]) if len(c) > 1 else "",
+                    int(c[3]) if len(c) > 3 else idx,
+                    str(c[2]) if len(c) > 2 else "",
+                )
+                for idx, c in enumerate(sorted_cast)
+                if isinstance(c, (list, tuple)) and c
+            ]
+            if actors:
+                tag.setCast(actors)
+        except Exception:
+            pass
 
 
 def set_infolabels(listitem, item, player=False):
     """
-    Method to pass the information to the listitem (see tmdb.set_InfoLabels())
-    item.infoLabels is a dictionary with the key / value pairs described in:
-    http://mirrors.xbmc.org/docs/python-docs/14.x-helix/xbmcgui.html#ListItem-setInfo
-    https://kodi.wiki/view/InfoLabels
-    @param listitem: xbmcgui.ListItem object
-    @type listitem: xbmcgui.ListItem
-    @param item: Item object that represents a movie, series or chapter
-    @type item: item
+    Method to pass the information to the listitem (see tmdb.set_InfoLabels()).
+    Uses InfoTagVideo on Kodi >= 20 and falls back to ListItem.setInfo/setCast on Kodi 19.
     """
+    info = dict(item.infoLabels) if item.infoLabels else {}
+    try:
+        num_version = config.get_platform(True)['num_version']
+    except Exception:
+        num_version = 19.0
 
-    infoLabels_dict = {'aired': 'aired', 'album': 'album', 'artist': 'artist', 'cast': 'cast', 'castandrole': 'castandrole',
+    if num_version >= 20 and hasattr(listitem, "getVideoInfoTag"):
+        _apply_video_infotag(listitem, info)
+        info.pop("castandrole", None)
+        if item.infoLabels and "castandrole" in item.infoLabels:
+            del item.infoLabels["castandrole"]
+        return
+
+    if info.get('castandrole'):
+        try:
+            cast = [{'name': c[0], 'role': c[1], 'thumbnail': c[2], 'order': c[3]} for c in info.get('castandrole', [])]
+            cast.sort(key=lambda c: c['order'])
+            listitem.setCast(cast)
+        except Exception:
+            pass
+        info.pop('castandrole', None)
+        if item.infoLabels and "castandrole" in item.infoLabels:
+            del item.infoLabels['castandrole']
+
+    infoLabels_dict = {'aired': 'aired', 'album': 'album', 'artist': 'artist', 'cast': 'cast',
                        'tmdb_id': 'code', 'code': 'code', 'country': 'country', 'credits': 'credits', 'release_date': 'dateadded',
                        'dateadded': 'dateadded', 'dbid': 'dbid', 'director': 'director', 'duration': 'duration', 'episode': 'episode',
                        'episode_plot': 'episodeguide', 'episode_title': 'title', 'episode_vote_average': 'rating', 'episode_vote_count': 'votes',
@@ -620,12 +801,11 @@ def set_infolabels(listitem, item, player=False):
                        'sorttitle': 'sorttitle', 'status': 'status', 'studio': 'studio', 'tag': 'tag', 'tagline': 'tagline', 'title': 'title',
                        'top250': 'top250', 'tracknumber': 'tracknumber', 'trailer': 'trailer', 'tvshowtitle': 'tvshowtitle', 'userrating': 'userrating',
                        'votes': 'votes', 'writer': 'writer', 'year': 'year'}
-    # if item.infoLabels:
     try:
-        infoLabels_kodi = {infoLabels_dict[label_tag]: label_value for label_tag, label_value in list(item.infoLabels.items()) if label_tag in infoLabels_dict}
+        infoLabels_kodi = {infoLabels_dict[label_tag]: label_value for label_tag, label_value in list(info.items()) if label_tag in infoLabels_dict}
         listitem.setInfo("video", infoLabels_kodi)
-    except:
-        listitem.setInfo("video", item.infoLabels)
+    except Exception:
+        listitem.setInfo("video", info)
 
 
 def set_context_commands(item, item_url, parent_item, **kwargs):
@@ -1288,22 +1468,24 @@ def alert_unsopported_server():
 
 def handle_wait(time_to_wait, title, text):
     logger.debug("handle_wait(time_to_wait=%d)" % time_to_wait)
-    espera = dialog_progress(' ' + title, "")
+    if time_to_wait <= 0:
+        return True
 
+    monitor = xbmc.Monitor()
     secs = 0
     increment = int(old_div(100, time_to_wait))
 
     cancelled = False
-    while secs < time_to_wait:
-        secs += 1
-        percent = increment * secs
-        secs_left = str((time_to_wait - secs))
-        remaining_display = config.get_localized_string(70176) + secs_left + config.get_localized_string(70177)
-        espera.update(percent, ' ' + text, remaining_display)
-        xbmc.sleep(1000)
-        if espera.iscanceled():
-            cancelled = True
-            break
+    with progress_dialog(' ' + title, "") as espera:
+        while secs < time_to_wait:
+            secs += 1
+            percent = increment * secs
+            secs_left = str((time_to_wait - secs))
+            remaining_display = config.get_localized_string(70176) + secs_left + config.get_localized_string(70177)
+            espera.update(percent, ' ' + text, remaining_display)
+            if monitor.waitForAbort(1) or espera.iscanceled():
+                cancelled = True
+                break
 
     if cancelled:
         logger.debug('Wait canceled')
@@ -1409,12 +1591,7 @@ def set_opcion(item, seleccion, opciones, video_urls):
     if seleccion == -1:
         # To avoid the error "One or more elements failed" when deselecting from strm file
         listitem = xbmcgui.ListItem(item.title)
-
-        if config.get_platform(True)['num_version'] >= 16.0:
-            listitem.setArt({'icon': "DefaultVideo.png", 'thumb': item.thumbnail})
-        else:
-            listitem.setIconImage("DefaultVideo.png")
-            listitem.setThumbnailImage(item.thumbnail)
+        listitem.setArt({'icon': "DefaultVideo.png", 'thumb': item.thumbnail})
 
         xbmcplugin.setResolvedUrl(int(sys.argv[1]), False, listitem)
 
@@ -1631,7 +1808,7 @@ def play_torrent(item, xlistitem, mediaurl):
             addon = xbmcaddon.Addon(id='plugin.video.elementum')
             if addon.getSetting('download_storage') == '0':
                 addon.setSetting('download_storage', '1')
-                xbmc.sleep(3000)
+                xbmc.Monitor().waitForAbort(3)
             xbmc.executebuiltin("PlayMedia(" + torrent_options[selection][1] % mediaurl + ")")
 
 
@@ -1670,15 +1847,20 @@ def resume_playback(played_time):
                 self.close()
 
 
+    monitor = xbmc.Monitor()
     if played_time and played_time > 30:
         if config.get_setting('resume_menu') == 0:  # Resume Menu matches Custom Theme
             Dialog = ResumePlayback('ResumePlayback.xml', config.get_runtime_path(), played_time=played_time)
-            Dialog.show()
-            t = 0
-            while not Dialog.is_close() and t < 100:
-                t += 1
-                xbmc.sleep(100)
-            if not Dialog.Resume: played_time = 0
+            try:
+                Dialog.show()
+                t = 0
+                while not Dialog.is_close() and t < 100:
+                    t += 1
+                    if monitor.waitForAbort(0.1):
+                        break
+                if not Dialog.Resume: played_time = 0
+            finally:
+                Dialog.close()
         else:  # Resume Menu matches Skin Theme
             m, s = divmod(played_time, 60)
             h, m = divmod(m, 60)
@@ -1693,14 +1875,14 @@ def resume_playback(played_time):
             if idx in [-1, 1]: played_time = 0
 
     else: played_time = 0
-    xbmc.sleep(300)
+    monitor.waitForAbort(0.3)
     return played_time
 
 ##### INPUTSTREM #####
 
 def install_inputstream():
     from xbmcaddon import Addon
-    if not os.path.exists(os.path.join(xbmc.translatePath('special://home/addons/'),'inputstream.adaptive')) and not os.path.exists(os.path.join(xbmc.translatePath('special://xbmcbinaddons/'),'inputstream.adaptive')):
+    if not os.path.exists(os.path.join(config.translate_path('special://home/addons/'), 'inputstream.adaptive')) and not os.path.exists(os.path.join(config.translate_path('special://xbmcbinaddons/'), 'inputstream.adaptive')):
         try:
             # See if there's an installed repo that has it
             xbmc.executebuiltin('InstallAddon(inputstream.adaptive)', wait=True)
@@ -1737,7 +1919,7 @@ def install_widevine():
     def isHelper():
         # If InputStream Helper is not installed requires installation
         ret = False
-        if filetools.exists(xbmc.translatePath('special://home/addons/{}'.format(addonName))):
+        if filetools.exists(config.translate_path('special://home/addons/{}'.format(addonName))):
             ret = True
         else:
             xbmc.executebuiltin('InstallAddon({})'.format(addonName), wait=True)
@@ -1823,8 +2005,10 @@ def fakeVideo(sleep = False):
     if len(sys.argv) > 1:
         mediaurl = os.path.join(config.get_runtime_path(), "resources", "fakevideo.mp4")
         xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, xbmcgui.ListItem(path=mediaurl))
+        monitor = xbmc.Monitor()
         while not is_playing():
-            xbmc.sleep(200)
+            if monitor.waitForAbort(0.2):
+                break
         xbmc.Player().stop()
 
 

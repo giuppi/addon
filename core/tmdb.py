@@ -921,7 +921,7 @@ class Tmdb(object):
             return len(self.results)
 
         else:
-            logger.error("The search for '%s' gave no results for page %s" % (searching, page))
+            logger.debug("The search for '%s' gave no results for page %s" % (searching, page))
             return 0
 
     def __discover(self, index_results=0):

@@ -36,6 +36,8 @@ if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
 
 import urllib.request, urllib.parse, urllib.error
 
+import ast
+import json
 import mimetypes
 import os
 import re
@@ -352,8 +354,13 @@ class Downloader(object):
             offset = int(self.file.read())
             self.file.seek(offset, 0)
             data = self.file.read()[:-16]
-            self._download_info = eval(data)
-            if not self._download_info["size"] == self._file_size:
+            if isinstance(data, bytes):
+                data = data.decode("utf-8")
+            try:
+                self._download_info = json.loads(data)
+            except Exception:
+                self._download_info = ast.literal_eval(data)
+            if not isinstance(self._download_info, dict) or not self._download_info.get("size") == self._file_size:
                 raise Exception()
             self.file.seek(offset, 0)
             try:

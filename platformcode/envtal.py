@@ -116,8 +116,8 @@ def get_environment():
             environment['kodi_buffer'] = '20'
             environment['kodi_bmode'] = '0'
             environment['kodi_rfactor'] = '4.0'
-            if filetools.exists(filetools.join(xbmc.translatePath("special://userdata"), "advancedsettings.xml")):
-                advancedsettings = filetools.read(filetools.join(xbmc.translatePath("special://userdata"), "advancedsettings.xml")).split('\n')
+            if filetools.exists(filetools.join(config.translate_path("special://userdata"), "advancedsettings.xml")):
+                advancedsettings = filetools.read(filetools.join(config.translate_path("special://userdata"), "advancedsettings.xml")).split('\n')
                 for label_a in advancedsettings:
                     if 'memorysize' in label_a:
                         environment['kodi_buffer'] = str(old_div(int(scrapertools.find_single_match(label_a, r'>(\d+)<\/')), 1024 ** 2))
@@ -128,7 +128,7 @@ def get_environment():
         except:
             pass
 
-        environment['userdata_path'] = str(xbmc.translatePath(config.get_data_path()))
+        environment['userdata_path'] = str(config.translate_path(config.get_data_path()))
         try:
             if environment['os_name'].lower() == 'windows':
                 free_bytes = ctypes.c_ulonglong(0)
@@ -145,7 +145,7 @@ def get_environment():
             environment['videolab_series'] = '?'
             environment['videolab_episodios'] = '?'
             environment['videolab_pelis'] = '?'
-            environment['videolab_path'] = str(xbmc.translatePath(config.get_videolibrary_path()))
+            environment['videolab_path'] = str(config.translate_path(config.get_videolibrary_path()))
             if filetools.exists(filetools.join(environment['videolab_path'],  config.get_setting("folder_tvshows"))):
                 environment['videolab_series'] = str(len(filetools.listdir(filetools.join(environment['videolab_path'], config.get_setting("folder_tvshows")))))
                 counter = 0
@@ -269,7 +269,7 @@ def get_environment():
         if not environment['proxy_active']: environment['proxy_active'] = 'OFF'
         environment['proxy_active'] = environment['proxy_active'].rstrip(', ')
 
-        for root, folders, files in filetools.walk(xbmc.translatePath("special://logpath/")):
+        for root, folders, files in filetools.walk(config.translate_path("special://logpath/")):
             for file in files:
                 if file.lower() in ['kodi.log', 'jarvis.log', 'spmc.log', 'cemc.log', \
                                     'mygica.log', 'wonderbox.log', 'leiapp,log', \

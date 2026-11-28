@@ -16,11 +16,12 @@ except ImportError:
 try:
     import xbmcvfs
     xbmc.translatePath = xbmcvfs.translatePath
-except:
+except ImportError:
     pass
 from platformcode import config
 librerias = xbmc.translatePath(os.path.join(config.get_runtime_path(), 'lib'))
-sys.path.insert(0, librerias)
+if librerias not in sys.path:
+    sys.path.append(librerias)
 os.environ['TMPDIR'] = config.get_temp_file('')
 
 from core import videolibrarytools, filetools, channeltools, httptools, scrapertools, db
@@ -143,8 +144,13 @@ def check_for_update(overwrite=True):
 
             if show_list:
                 t = float(100) / len(show_list)
+            else:
+                t = 0.0
 
+            monitor = xbmc.Monitor()
             for i, tvshow_file in enumerate(show_list):
+                if monitor.abortRequested():
+                    break
                 head_nfo, serie = videolibrarytools.read_nfo(tvshow_file)
                 # ep_count = show_ep_num[i] + (len(serie.local_episodes_list) if serie.local_episodes_path else 0)
                 # if serie.infoLabels['status'].lower() == 'ended' and \
@@ -266,8 +272,6 @@ def check_for_update(overwrite=True):
                     from platformcode import xbmc_videolibrary
                     xbmc_videolibrary.update()
 
-            p_dialog.close()
-
         else:
             logger.debug("Not update the video library, it is disabled")
 
@@ -276,7 +280,7 @@ def check_for_update(overwrite=True):
         template = "An exception of type %s occured. Arguments:\n%r"
         message = template % (type(ex).__name__, ex.args)
         logger.error(message)
-
+    finally:
         if p_dialog:
             p_dialog.close()
 
@@ -321,22 +325,32 @@ def get_ua_list():
 
 
 def run_threaded(job_func, args):
-    job_thread = threading.Thread(target=job_func, args=args)
+    threads[:] = [th for th in threads if th.is_alive()]
+    job_thread = threading.Thread(target=job_func, args=args, daemon=True)
     job_thread.start()
     threads.append(job_thread)
 
 
-def join_threads():
+def join_threads(timeout=5.0):
     logger.debug(threads)
-    for th in threads:
+    for th in list(threads):
         try:
-            th.join()
-        except:
+            th.join(timeout=timeout)
+        except Exception:
             logger.error(traceback.format_exc())
+
+
+def _safe_int(val, default=0, minimum=0):
+    try:
+        parsed = int(val) if val is not None else default
+    except (ValueError, TypeError):
+        parsed = default
+    return max(minimum, parsed)
 
 
 class AddonMonitor(xbmc.Monitor):
     def __init__(self):
+        super(AddonMonitor, self).__init__()
         self.settings_pre = config.get_all_settings_addon()
 
         self.updaterPeriod = None
@@ -346,16 +360,20 @@ class AddonMonitor(xbmc.Monitor):
         self.scheduleUpdater()
         self.scheduleUA()
 
-        if not needsReload:  # do not run videolibrary update if service needs to be reloaded
+        if not needsReload and not self.abortRequested():  # do not run videolibrary update if service needs to be reloaded
             # videolibrary wait
             update_wait = [0, 10000, 20000, 30000, 60000]
-            wait = update_wait[int(config.get_setting("update_wait", "videolibrary"))]
+            wait_idx = config.get_setting("update_wait", "videolibrary")
+            try:
+                wait = update_wait[int(wait_idx or 0)]
+            except (ValueError, TypeError, IndexError):
+                wait = 0
             if wait > 0:
-                xbmc.sleep(wait)
-            if not config.get_setting("update", "videolibrary") == 2:
+                if self.waitForAbort(wait / 1000.0):
+                    return
+            if not self.abortRequested() and config.get_setting("update", "videolibrary") != 2:
                 run_threaded(check_for_update, (False,))
             self.scheduleVideolibrary()
-        super(AddonMonitor, self).__init__()
 
     def onSettingsChanged(self):
         logger.debug('settings changed')
@@ -390,7 +408,7 @@ class AddonMonitor(xbmc.Monitor):
                 schedule.clear('updater')
                 self.scheduleUpdater()
 
-            if self.update_setting != config.get_setting("update", "videolibrary") or self.update_hour != config.get_setting("everyday_delay", "videolibrary") * 4:
+            if self.update_setting != config.get_setting("update", "videolibrary") or self.update_hour != _safe_int(config.get_setting("everyday_delay", "videolibrary"), default=0) * 4:
                 schedule.clear('videolibrary')
                 self.scheduleVideolibrary()
 
@@ -435,7 +453,7 @@ class AddonMonitor(xbmc.Monitor):
     def scheduleUpdater(self):
         if not config.dev_mode():
             updaterCheck()
-            self.updaterPeriod = config.get_setting('addon_update_timer')
+            self.updaterPeriod = _safe_int(config.get_setting('addon_update_timer'), default=1, minimum=1)
             schedule.every(self.updaterPeriod).hours.do(updaterCheck).tag('updater')
             logger.debug('scheduled updater every ' + str(self.updaterPeriod) + ' hours')
 
@@ -447,7 +465,7 @@ class AddonMonitor(xbmc.Monitor):
         self.update_setting = config.get_setting("update", "videolibrary")
         # 2 = Daily, 3 = When Kodi starts and daily, 5 = Each time you start Kodi and daily
         if self.update_setting in [2, 3, 5]:
-            self.update_hour = config.get_setting("everyday_delay", "videolibrary") * 4
+            self.update_hour = _safe_int(config.get_setting("everyday_delay", "videolibrary"), default=0) * 4
             schedule.every().day.at(str(self.update_hour).zfill(2) + ':00').do(run_threaded, check_for_update, (False,)).tag('videolibrary')
             logger.debug('scheduled videolibrary at ' + str(self.update_hour).zfill(2) + ':00')
 
@@ -462,6 +480,42 @@ class AddonMonitor(xbmc.Monitor):
     def onDPMSDeactivated(self):
         logger.debug('DPMS deactivated, re-scheduling screen-on jobs')
         self.scheduleScreenOnJobs()
+
+
+def run_service(monitor=None, join_timeout=5.0):
+    if monitor is None:
+        monitor = AddonMonitor()
+
+    while not monitor.abortRequested():
+        try:
+            schedule.run_pending()
+        except Exception:
+            logger.error(traceback.format_exc())
+
+        if needsReload:
+            join_threads(timeout=join_timeout)
+            db.close()
+            logger.info('Relaunching service.py')
+            xbmc.executeJSONRPC(
+                '{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.s4me", "enabled": false }}')
+            xbmc.executeJSONRPC(
+                '{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.s4me", "enabled": true }}')
+            logger.debug(threading.enumerate())
+            break
+
+        if monitor.waitForAbort(1):  # every second
+            logger.debug('S4Me service EXIT')
+            # db need to be closed when not used, it will cause freezes
+            join_threads(timeout=join_timeout)
+            logger.debug('Close Threads')
+            db.close()
+            logger.debug('Close DB')
+            break
+    else:
+        logger.debug('S4Me service EXIT')
+        join_threads(timeout=join_timeout)
+        db.close()
+    logger.debug('S4Me service STOPPED')
 
 
 if __name__ == "__main__":
@@ -490,7 +544,7 @@ if __name__ == "__main__":
                     db['viewed'][ris[0]] = show
                 else:  # film
                     db['viewed'][ris[0]] = ris[3]
-        except:
+        except Exception:
             pass
         finally:
             filetools.remove(old_db_name, True, False)
@@ -536,32 +590,7 @@ if __name__ == "__main__":
     from specials.downloads import stop_all
     try:
         stop_all()
-    except:
+    except Exception:
         logger.error(traceback.format_exc())
 
-    while True:
-        try:
-            schedule.run_pending()
-        except:
-            logger.error(traceback.format_exc())
-
-        if needsReload:
-            join_threads()
-            db.close()
-            logger.info('Relaunching service.py')
-            xbmc.executeJSONRPC(
-                '{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.s4me", "enabled": false }}')
-            xbmc.executeJSONRPC(
-                '{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.s4me", "enabled": true }}')
-            logger.debug(threading.enumerate())
-            break
-
-        if monitor.waitForAbort(1): # every second
-            logger.debug('S4Me service EXIT')
-            # db need to be closed when not used, it will cause freezes
-            join_threads()
-            logger.debug('Close Threads')
-            db.close()
-            logger.debug('Close DB')
-            break
-    logger.debug('S4Me service STOPPED')
+    run_service(monitor=monitor)

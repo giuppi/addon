@@ -11,12 +11,25 @@ import sys
 PY3 = False
 if sys.version_info[0] >= 3: PY3 = True; unicode = str; unichr = chr; long = int
 
+import importlib
 import re
 import time
 
 # from core import httptools
 from core.entities import html5
 from platformcode import logger
+
+
+_SAFE_MODULE_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+def safe_import(package, name):
+    """Safely import `<package>.<name>` after strict identifier validation (no exec/injection)."""
+    if not isinstance(package, str) or not isinstance(name, str):
+        raise ValueError("E_PATH_INVALID: invalid module name %r" % (name,))
+    if not _SAFE_MODULE_RE.match(name) or not all(_SAFE_MODULE_RE.match(p) for p in package.split(".")):
+        raise ValueError("E_PATH_INVALID: invalid module name %r" % (name,))
+    return importlib.import_module("%s.%s" % (package, name))
 
 
 # def get_header_from_response(url, header_to_get="", post=None, headers=None):

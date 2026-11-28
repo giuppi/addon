@@ -10,16 +10,16 @@ except:
 from platformcode import config, logger
 import sys, xbmc, xbmcgui, os
 
-librerias = xbmc.translatePath(os.path.join(config.get_runtime_path(), 'lib'))
-sys.path.insert(0, librerias)
+librerias = xbmcvfs.translatePath(os.path.join(config.get_runtime_path(), 'lib')) if 'xbmcvfs' in globals() else xbmc.translatePath(os.path.join(config.get_runtime_path(), 'lib'))
+if librerias not in sys.path:
+    sys.path.append(librerias)
 
 from core import jsontools
 addon_id = config.get_addon_core().getAddonInfo('id')
 
 LOCAL_FILE = os.path.join(config.get_runtime_path(), "platformcode/contextmenu/contextmenu.json")
-f = open(LOCAL_FILE)
-contextmenu_settings = jsontools.load(open(LOCAL_FILE).read())
-f.close()
+with open(LOCAL_FILE, encoding="utf-8") as f:
+    contextmenu_settings = jsontools.load(f.read())
 
 
 def build_menu():

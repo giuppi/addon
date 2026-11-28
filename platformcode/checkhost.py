@@ -31,10 +31,12 @@ def get_dns_labels(max_wait=3):
     dns1 = xbmc.getInfoLabel('Network.DNS1Address')
     dns2 = xbmc.getInfoLabel('Network.DNS2Address')
 
+    monitor = xbmc.Monitor()
     for _ in range(max_wait * 5):
         if is_valid_dns(dns1) and is_valid_dns(dns2):
             return [dns1, dns2]
-        xbmc.sleep(200)
+        if monitor.waitForAbort(0.2):
+            break
         dns1 = xbmc.getInfoLabel('Network.DNS1Address')
         dns2 = xbmc.getInfoLabel('Network.DNS2Address')
 
