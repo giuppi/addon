@@ -14,6 +14,23 @@ _DEFAULT_SETTINGS = {
     "debug": "false",
     "resolver_dns": "false",
     "resolver_dns_provider": "Cloudflare",
+    "folder_movies": "Film",
+    "folder_tvshows": "Serie TV",
+    "videolibrarypath": "special://profile/videolibrary",
+    "downloadpath": "special://profile/downloads",
+    "downloadlistpath": "special://profile/downloads/list",
+    "settings_path": "special://profile/settings_channels",
+    "thread_number": "0",
+    "info_language": "4",
+    "update": "1",
+    "update_wait": "0",
+    "everyday_delay": "1",
+    "addon_update_timer": "1",
+    "addon_update_enabled": "false",
+    "player_mode": "0",
+    "resume_menu": "0",
+    "mark_as_watched": "false",
+    "trakt_sync": "false",
 }
 
 
@@ -148,6 +165,12 @@ class _ListItem:
     def setProperty(self, key, value):
         self.properties[key] = value
 
+    def getProperty(self, key):
+        return self.properties.get(key, "")
+
+    def getLabel(self):
+        return self.label
+
     def setProperties(self, values):
         self.properties.update(values)
 
@@ -191,6 +214,11 @@ def _make_translate_path(home_dir, profile_dir, temp_dir):
             return os.path.join(profile_dir, rel)
         if path == "special://profile":
             return profile_dir
+        if path.startswith("special://userdata/"):
+            rel = path[len("special://userdata/"):]
+            return os.path.join(profile_dir, rel)
+        if path == "special://userdata":
+            return profile_dir
         if path.startswith("special://temp/"):
             rel = path[len("special://temp/"):]
             return os.path.join(temp_dir, rel)
@@ -213,8 +241,12 @@ def build_kodi_stubs(repo_root=None, base_tmp_dir=None, settings=None):
     home_dir = os.path.join(tmp_root, "home")
     profile_dir = os.path.join(tmp_root, "profile")
     temp_dir = os.path.join(tmp_root, "temp")
-    for d in (home_dir, profile_dir, temp_dir):
+    for d in (home_dir, profile_dir, temp_dir, os.path.join(profile_dir, "Database")):
         os.makedirs(d, exist_ok=True)
+    settings_xml = os.path.join(profile_dir, "settings.xml")
+    if not os.path.exists(settings_xml):
+        with open(settings_xml, "w", encoding="utf-8") as fh:
+            fh.write('<settings version="2">\n</settings>\n')
 
     translate_path = _make_translate_path(home_dir, profile_dir, temp_dir)
     addon_singleton = _Addon(
@@ -248,6 +280,7 @@ def build_kodi_stubs(repo_root=None, base_tmp_dir=None, settings=None):
     xbmc.executebuiltin = lambda cmd: None
     xbmc.executeJSONRPC = lambda js: "{}"
     xbmc.getSkinDir = lambda: "skin.estuary"
+    xbmc.getIPAddress = lambda: "127.0.0.1"
     xbmc.sleep = lambda ms: None
     xbmc.Monitor = _Monitor
     xbmc.Player = _Player
@@ -258,6 +291,14 @@ def build_kodi_stubs(repo_root=None, base_tmp_dir=None, settings=None):
 
     # xbmcgui
     xbmcgui = types.ModuleType("xbmcgui")
+    xbmcgui.NOTIFICATION_INFO = "info"
+    xbmcgui.NOTIFICATION_WARNING = "warning"
+    xbmcgui.NOTIFICATION_ERROR = "error"
+    xbmcgui.ACTION_STOP = 13
+    xbmcgui.ACTION_BACKSPACE = 92
+    xbmcgui.ACTION_PREVIOUS_MENU = 10
+    xbmcgui.ACTION_NAV_BACK = 92
+    xbmcgui.getCurrentWindowId = lambda: 10025
     xbmcgui.Dialog = _Dialog
     xbmcgui.DialogProgress = _DialogProgress
     xbmcgui.DialogProgressBG = _DialogProgressBG

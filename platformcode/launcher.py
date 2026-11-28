@@ -156,36 +156,35 @@ def run(item=None):
             s4mepath = os.path.abspath(os.path.join(config.get_data_path(), "../plugin.video.s4me"))
 
             if sel == 0:
-                progress = platformtools.dialog_progress('Migrazione KoD -> S4Me','')
-                # chiudo db.sqlite
-                from core import db
-                db.close()
-                xbmc.executeJSONRPC(
-                    '{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.s4me", "enabled": false }}')
-                empty = True
-                for root, folders, files in filetools.walk(kodpath):
-                    for f in files:
-                        empty = False
-                        progress.update(0,f)
-                        path_f = filetools.join(root, f)
-                        if f.endswith('.xml') or f.endswith('.json') or f.endswith('.strm') or f.endswith('.nfo'):
-                            content = filetools.read(path_f)
-                            filetools.write(path_f, content.replace('plugin.video.kod', 'plugin.video.s4me'))
-                if empty:
-                    filetools.rmdir(kodpath)
-                else:
-                    if os.path.basename(os.path.dirname(config.get_data_path())) == 'plugin.video.s4me': # solo se l'addon si trova veramente in .s4me
-                        filetools.rmdirtree(config.get_data_path())
-                    else: #altrimenti devo rinominare in addons/
-                        filetools.rename(config.get_runtime_path(), 'plugin.video.s4me')
-                    filetools.rename(kodpath, 'plugin.video.s4me')
+                with platformtools.progress_dialog('Migrazione KoD -> S4Me', '') as progress:
+                    # chiudo db.sqlite
+                    from core import db
+                    db.close()
+                    xbmc.executeJSONRPC(
+                        '{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.s4me", "enabled": false }}')
+                    empty = True
+                    for root, folders, files in filetools.walk(kodpath):
+                        for f in files:
+                            empty = False
+                            progress.update(0,f)
+                            path_f = filetools.join(root, f)
+                            if f.endswith('.xml') or f.endswith('.json') or f.endswith('.strm') or f.endswith('.nfo'):
+                                content = filetools.read(path_f)
+                                filetools.write(path_f, content.replace('plugin.video.kod', 'plugin.video.s4me'))
+                    if empty:
+                        filetools.rmdir(kodpath)
+                    else:
+                        if os.path.basename(os.path.dirname(config.get_data_path())) == 'plugin.video.s4me': # solo se l'addon si trova veramente in .s4me
+                            filetools.rmdirtree(config.get_data_path())
+                        else: #altrimenti devo rinominare in addons/
+                            filetools.rename(config.get_runtime_path(), 'plugin.video.s4me')
+                        filetools.rename(kodpath, 'plugin.video.s4me')
 
-                progress.update(0, 'videoteca')
-                xbmc_videolibrary.update_sources(old=config.get_setting('videolibrarypath').replace('plugin.video.s4me', 'plugin.video.kod'))
-                # rimuovo sorgenti
-                xbmc_videolibrary.update_db(kodpath, s4mepath, config.get_setting('folder_movies'),config.get_setting('folder_movies'),
-                                            config.get_setting('folder_tvshows'),config.get_setting('folder_tvshows'), progress)
-                # progress.close() non necessario
+                    progress.update(0, 'videoteca')
+                    xbmc_videolibrary.update_sources(old=config.get_setting('videolibrarypath').replace('plugin.video.s4me', 'plugin.video.kod'))
+                    # rimuovo sorgenti
+                    xbmc_videolibrary.update_db(kodpath, s4mepath, config.get_setting('folder_movies'),config.get_setting('folder_movies'),
+                                                config.get_setting('folder_tvshows'),config.get_setting('folder_tvshows'), progress)
                 xbmc.executeJSONRPC(
                     '{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.s4me", "enabled": true }}')
                 platformtools.dialog_ok('Migrazione completata', "Riavvia kodi per sicurezza, se dovessi avere problemi è consigliato di reinstallare eliminando i dati in modo da partire puliti")
@@ -345,26 +344,25 @@ def findvideos(item, itemlist=[]):
         channel = importChannel(item)
         from core import servertools
 
-        p_dialog = platformtools.dialog_progress_bg(config.get_localized_string(20000), config.get_localized_string(60683))
-        p_dialog.update(0)
+        with platformtools.progress_dialog(config.get_localized_string(20000), config.get_localized_string(60683), background=True) as p_dialog:
+            p_dialog.update(0)
 
-        try:
-            # First checks if channel has a "findvideos" function
-            if hasattr(channel, 'findvideos'):
-                itemlist = getattr(channel, item.action)(item)
+            try:
+                # First checks if channel has a "findvideos" function
+                if hasattr(channel, 'findvideos'):
+                    itemlist = getattr(channel, item.action)(item)
 
-            # If not, uses the generic findvideos function
-            else:
-                logger.debug('No channel "findvideos" method, executing core method')
-                itemlist = servertools.find_video_items(item)
+                # If not, uses the generic findvideos function
+                else:
+                    logger.debug('No channel "findvideos" method, executing core method')
+                    itemlist = servertools.find_video_items(item)
 
-            itemlist = limitItemlist(itemlist)
-        except Exception as ex:
-            import traceback
-            logger.error(traceback.format_exc())
+                itemlist = limitItemlist(itemlist)
+            except Exception:
+                import traceback
+                logger.error(traceback.format_exc())
 
-        p_dialog.update(100)
-        p_dialog.close()
+            p_dialog.update(100)
 
     serverlist = [s for s in itemlist if s.server or s.contentChannel == 'local']
 

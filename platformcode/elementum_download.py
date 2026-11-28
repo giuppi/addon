@@ -14,26 +14,30 @@ elementum_setting_file = filetools.join(elementum_setting,'settings.xml')
 s4me_setting_file = filetools.join(addon_path,'plugin.video.s4me', 'resources', 'settings', 'elementum', 'settings.xml')
 
 def setting():
+    monitor = xbmc.Monitor()
     xbmc.executebuiltin('UpdateLocalAddons')
-    xbmc.sleep(1000)
+    if monitor.waitForAbort(1):
+        return
     if filetools.isfile(elementum_setting_file):
         xbmc.executeJSONRPC('{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.elementum", "enabled": true }}')
         Continue = True
-        while Continue:
+        while Continue and not monitor.abortRequested():
             try:
                 __settings__ = xbmcaddon.Addon(id="plugin.video.elementum")
                 __settings__.setSetting('skip_burst_search', 'true')
                 __settings__.setSetting('greeting_enabled', 'false')
                 __settings__.setSetting('do_not_disturb', 'true')
                 Continue = False
-            except:
+            except Exception:
                 support.info('RIPROVO')
-                xbmc.sleep(100)
+                if monitor.waitForAbort(0.1):
+                    break
     else:
         if not filetools.exists(elementum_path):
             filetools.mkdir(elementum_path)
         filetools.copy(s4me_setting_file, elementum_setting_file)
-        xbmc.sleep(1000)
+        if monitor.waitForAbort(1):
+            return
         xbmc.executeJSONRPC('{"jsonrpc": "2.0", "id":1, "method": "Addons.SetAddonEnabled", "params": { "addonid": "plugin.video.elementum", "enabled": true }}')
 
     updater.refreshLang()
@@ -75,7 +79,7 @@ def download(item=None):
                     dl = downloadtools.downloadfile(host + url, filename)
                 if dl == None:
                     extract()
-                    xbmc.sleep(1000)
+                    xbmc.Monitor().waitForAbort(1)
                     addon_file = filetools.file_open(filetools.join(elementum_path,'addon.xml')).read()
                     required = support.match(addon_file, patron=r'addon="([^"]+)').matches
                     for r in required: xbmc.executebuiltin('InstallAddon(' + r + ')', wait=True)

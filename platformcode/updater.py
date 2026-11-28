@@ -33,14 +33,17 @@ trackingFile = "last_commit.txt"
 def loadCommits(page=1):
     apiLink = 'https://api.github.com/repos/' + user + '/' + repo + '/commits?sha=' + branch + "&page=" + str(page)
     logger.info(apiLink)
+    monitor = xbmc.Monitor()
     # riprova ogni secondo finchè non riesce (ad esempio per mancanza di connessione)
     for n in range(10):
         try:
             commitsLink = urllib.urlopen(apiLink).read()
             ret = json.loads(commitsLink)
             break
-        except:
-            xbmc.sleep(1000)
+        except Exception:
+            if monitor.waitForAbort(1):
+                ret = None
+                break
     else:
         platformtools.dialog_notification(addonname, config.get_localized_string(70675))
         ret = None
@@ -153,7 +156,7 @@ def check(background=False):
         xbmc.executebuiltin("UpdateLocalAddons")
         if poFilesChanged:
             refreshLang()
-            xbmc.sleep(1000)
+            xbmc.Monitor().waitForAbort(1)
         updated = True
 
         if config.get_setting("addon_update_message"):
@@ -222,81 +225,79 @@ def getShaStr(str):
 
 
 def updateFromZip(message=config.get_localized_string(80050)):
-    dp = platformtools.dialog_progress_bg(config.get_localized_string(20000), message)
-    dp.update(0)
+    monitor = xbmc.Monitor()
+    with platformtools.progress_dialog(config.get_localized_string(20000), message, background=True) as dp:
+        dp.update(0)
 
-    remotefilename = 'https://github.com/' + user + "/" + repo + "/archive/" + branch + ".zip"
-    localfilename = filetools.join(xbmc.translatePath("special://home/addons/"), "plugin.video.s4me.update.zip")
-    destpathname = xbmc.translatePath("special://home/addons/")
-    extractedDir = filetools.join(destpathname, "addon-" + branch)
+        remotefilename = 'https://github.com/' + user + "/" + repo + "/archive/" + branch + ".zip"
+        localfilename = filetools.join(xbmc.translatePath("special://home/addons/"), "plugin.video.s4me.update.zip")
+        destpathname = xbmc.translatePath("special://home/addons/")
+        extractedDir = filetools.join(destpathname, "addon-" + branch)
 
-    logger.info("remotefilename=%s" % remotefilename)
-    logger.info("localfilename=%s" % localfilename)
-    logger.info('extract dir: ' + extractedDir)
+        logger.info("remotefilename=%s" % remotefilename)
+        logger.info("localfilename=%s" % localfilename)
+        logger.info('extract dir: ' + extractedDir)
 
-    # pulizia preliminare
-    remove(localfilename)
-    removeTree(extractedDir)
+        # pulizia preliminare
+        remove(localfilename)
+        removeTree(extractedDir)
 
-    try:
-        urllib.urlretrieve(remotefilename, localfilename,
-                           lambda nb, bs, fs, url=remotefilename: _pbhook(nb, bs, fs, url, dp))
-    except Exception as e:
-        platformtools.dialog_ok(config.get_localized_string(20000), config.get_localized_string(80031))
-        logger.info('Non sono riuscito a scaricare il file zip')
-        logger.info(e)
-        dp.close()
-        return False
+        try:
+            urllib.urlretrieve(remotefilename, localfilename,
+                               lambda nb, bs, fs, url=remotefilename: _pbhook(nb, bs, fs, url, dp))
+        except Exception as e:
+            platformtools.dialog_ok(config.get_localized_string(20000), config.get_localized_string(80031))
+            logger.info('Non sono riuscito a scaricare il file zip')
+            logger.info(e)
+            return False
 
-    # Lo descomprime
-    logger.info("decompressione...")
-    logger.info("destpathname=%s" % destpathname)
+        # Lo descomprime
+        logger.info("decompressione...")
+        logger.info("destpathname=%s" % destpathname)
 
-    if os.path.isfile(localfilename):
-        logger.info('il file esiste')
+        if os.path.isfile(localfilename):
+            logger.info('il file esiste')
 
-    dp.update(80, config.get_localized_string(20000) + '\n' + config.get_localized_string(80032))
+        dp.update(80, config.get_localized_string(20000) + '\n' + config.get_localized_string(80032))
 
-    import zipfile
-    try:
-        hash = fixZipGetHash(localfilename)
-        logger.info(hash)
+        import zipfile
+        try:
+            hash = fixZipGetHash(localfilename)
+            logger.info(hash)
 
-        with zipfile.ZipFile(filetools.file_open(localfilename, 'rb', vfs=False)) as zip:
-            size = sum([zinfo.file_size for zinfo in zip.filelist])
-            cur_size = 0
-            for member in zip.infolist():
-                zip.extract(member, destpathname)
-                cur_size += member.file_size
-                dp.update(int(80 + cur_size * 15 / size))
+            with zipfile.ZipFile(filetools.file_open(localfilename, 'rb', vfs=False)) as zip:
+                size = sum([zinfo.file_size for zinfo in zip.filelist])
+                cur_size = 0
+                for member in zip.infolist():
+                    zip.extract(member, destpathname)
+                    cur_size += member.file_size
+                    dp.update(int(80 + cur_size * 15 / size))
 
-    except Exception as e:
-        logger.info('Non sono riuscito ad estrarre il file zip')
-        logger.error(e)
-        import traceback
-        logger.error(traceback.print_exc())
-        dp.close()
+        except Exception as e:
+            logger.info('Non sono riuscito ad estrarre il file zip')
+            logger.error(e)
+            import traceback
+            logger.error(traceback.print_exc())
+            remove(localfilename)
+
+            return False
+
+        dp.update(95)
+
+        # puliamo tutto
+        global addonDir
+        if extractedDir != addonDir:
+            removeTree(addonDir)
+        monitor.waitForAbort(1)
+
+        rename(extractedDir, 'plugin.video.s4me')
+        addonDir = filetools.join(destpathname, 'plugin.video.s4me')
+
+        logger.info("Cancellando il file zip...")
         remove(localfilename)
 
-        return False
-
-    dp.update(95)
-
-    # puliamo tutto
-    global addonDir
-    if extractedDir != addonDir:
-        removeTree(addonDir)
-    xbmc.sleep(1000)
-
-    rename(extractedDir, 'plugin.video.s4me')
-    addonDir = filetools.join(destpathname, 'plugin.video.s4me')
-
-    logger.info("Cancellando il file zip...")
-    remove(localfilename)
-
-    dp.update(100)
-    xbmc.sleep(1000)
-    dp.close()
+        dp.update(100)
+        monitor.waitForAbort(1)
     if message != config.get_localized_string(80050):
         xbmc.executebuiltin("UpdateLocalAddons")
         refreshLang()

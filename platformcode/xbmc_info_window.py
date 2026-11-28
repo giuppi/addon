@@ -51,7 +51,7 @@ class InfoWindow(xbmcgui.WindowXMLDialog):
         if config.get_platform(True)['num_version'] < 18:
             self.setCoordinateResolution(2)
         results = []
-        with futures.ThreadPoolExecutor() as executor:
+        with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(self.results)))) as executor:
             for i, result in enumerate(self.results):
                 if ('seriesName' in result and result['seriesName']) or ('name' in result and result['name']) or ('title' in result and result['title']):
                     results.append(executor.submit(self.make_items, i, result))

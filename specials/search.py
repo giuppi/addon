@@ -197,122 +197,133 @@ def channel_search(item):
     searching += channel_list
     searching_titles += channel_titles
     cnt = 0
-    progress = platformtools.dialog_progress(config.get_localized_string(30993) % item.title, config.get_localized_string(70744) % len(channel_list) + '\n' + ', '.join(searching_titles))
     config.set_setting('tmdb_active', False)
     search_action_list = []
     module_dict = {}
-    for ch in channel_list:
-        try:
-            module = __import__('channels.%s' % ch, fromlist=["channels.%s" % ch])
-            mainlist = getattr(module, 'mainlist')(Item(channel=ch, global_search=True))
+    with platformtools.progress_dialog(
+        config.get_localized_string(30993) % item.title,
+        config.get_localized_string(70744) % len(channel_list) + '\n' + ', '.join(searching_titles),
+    ) as progress:
+        for ch in channel_list:
+            try:
+                module = __import__('channels.%s' % ch, fromlist=["channels.%s" % ch])
+                mainlist = getattr(module, 'mainlist')(Item(channel=ch, global_search=True))
 
-            module_dict[ch] = module
-            search_action_list.extend([elem for elem in mainlist if
-                             elem.action == "search" and (mode == 'all' or elem.contentType in [mode, 'undefined'])])
-            if progress.iscanceled():
-                return []
-        except:
-            import traceback
-            logger.error('error importing/getting search items of ' + ch)
-            logger.error(traceback.format_exc())
+                module_dict[ch] = module
+                search_action_list.extend([elem for elem in mainlist if
+                                 elem.action == "search" and (mode == 'all' or elem.contentType in [mode, 'undefined'])])
+                if progress.iscanceled():
+                    return []
+            except Exception:
+                import traceback
+                logger.error('error importing/getting search items of ' + ch)
+                logger.error(traceback.format_exc())
 
-    total_search_actions = len(search_action_list)
-    with futures.ThreadPoolExecutor(max_workers=set_workers()) as executor:
-        c_results = []
-        for search_action in search_action_list:
-            c_results.append(executor.submit(get_channel_results, item, module_dict, search_action))
-            if progress.iscanceled():
-                break
-
-        for res in futures.as_completed(c_results):
-            search_action = res.result()[0]
-            channel = search_action.channel
-            if res.result()[1]:
-                if channel not in ch_list:
-                    ch_list[channel] = []
-                ch_list[channel].extend(res.result()[1])
-            if res.result()[2]:
-                valid.extend(res.result()[2])
-
-            if progress.iscanceled():
-                break
-
-            search_action_list.remove(search_action)
-            # if no action of this channel remains
-            for it in search_action_list:
-                if it.channel == channel:
-                    break
-            else:
-                cnt += 1
-                searching_titles.remove(searching_titles[searching.index(channel)])
-                searching.remove(channel)
-                progress.update(old_div(((total_search_actions - len(search_action_list)) * 100), total_search_actions), config.get_localized_string(70744) % str(len(channel_list) - cnt) + '\n' + ', '.join(searching_titles))
-
-    progress.close()
-
-    cnt = 0
-    progress = platformtools.dialog_progress(config.get_localized_string(30993) % item.title, config.get_localized_string(60295) + '\n' + config.get_localized_string(60293))
-
-    config.set_setting('tmdb_active', True)
-    # res_count = 0
-    for key, value in ch_list.items():
-        ch_name = channel_titles[channel_list.index(key)]
-        grouped = list()
-        cnt += 1
-        progress.update(old_div((cnt * 100), len(ch_list)), config.get_localized_string(60295))
-
-        for it in value:
-            if it.channel == item.channel:
-                it.channel = key
-            if it in valid:
-                continue
-            if mode == 'all' or (it.contentType and mode == it.contentType):
-                if config.get_setting('result_mode') != 0:
-                    if config.get_localized_string(30992) not in it.title:
-                        it.title += typo(ch_name,'_ [] color std bold')
-                        results.append(it)
-                else:
-                    grouped.append(it)
-            elif (mode == 'movie' and it.contentTitle) or (mode == 'tvshow' and (it.contentSerieName or it.show)):
-                grouped.append(it)
-            else:
-                continue
-
-        if not grouped:
-            continue
-        # to_temp[key] = grouped
-        if config.get_setting('result_mode') == 0:
-            if not config.get_setting('unify'):
-                title = typo(ch_name,'bold') + typo(str(len(grouped)), '_ [] color std bold')
-            else:
-                title = typo('%s %s' % (len(grouped), config.get_localized_string(70695)), 'bold')
-            # res_count += len(grouped)
-            plot=''
-
-            for it in grouped:
-                plot += it.title +'\n'
-            ch_thumb = channeltools.get_channel_parameters(key)['thumbnail']
-            results.append(Item(channel='search', title=title,
-                                action='get_from_temp', thumbnail=ch_thumb, itemlist=[ris.tourl() for ris in grouped], plot=plot, page=1))
-
-    progress.close()
-    # "All Together" and movie mode -> search servers
-    if config.get_setting('result_mode') == 1 and mode == 'movie':
-        progress = platformtools.dialog_progress(config.get_localized_string(30993) % item.title, config.get_localized_string(60683))
-        valid_servers = []
+        total_search_actions = len(search_action_list)
         with futures.ThreadPoolExecutor(max_workers=set_workers()) as executor:
-            c_results = [executor.submit(get_servers, v, module_dict) for v in valid]
-            completed = 0
+            c_results = []
+            for search_action in search_action_list:
+                c_results.append(executor.submit(get_channel_results, item, module_dict, search_action))
+                if progress.iscanceled():
+                    for pending in c_results:
+                        pending.cancel()
+                    break
 
             for res in futures.as_completed(c_results):
                 if progress.iscanceled():
+                    for pending in c_results:
+                        pending.cancel()
                     break
-                if res.result():
-                    completed += 1
-                    valid_servers.extend(res.result())
-                    progress.update(old_div(completed * 100, len(valid)))
+                if res.cancelled():
+                    continue
+                res_val = res.result()
+                search_action = res_val[0]
+                channel = search_action.channel
+                if res_val[1]:
+                    if channel not in ch_list:
+                        ch_list[channel] = []
+                    ch_list[channel].extend(res_val[1])
+                if res_val[2]:
+                    valid.extend(res_val[2])
+
+                search_action_list.remove(search_action)
+                # if no action of this channel remains
+                for it in search_action_list:
+                    if it.channel == channel:
+                        break
+                else:
+                    cnt += 1
+                    searching_titles.remove(searching_titles[searching.index(channel)])
+                    searching.remove(channel)
+                    progress.update(old_div(((total_search_actions - len(search_action_list)) * 100), total_search_actions), config.get_localized_string(70744) % str(len(channel_list) - cnt) + '\n' + ', '.join(searching_titles))
+
+    cnt = 0
+    with platformtools.progress_dialog(
+        config.get_localized_string(30993) % item.title,
+        config.get_localized_string(60295) + '\n' + config.get_localized_string(60293),
+    ) as progress:
+        config.set_setting('tmdb_active', True)
+        # res_count = 0
+        for key, value in ch_list.items():
+            if progress.iscanceled():
+                break
+            ch_name = channel_titles[channel_list.index(key)]
+            grouped = list()
+            cnt += 1
+            progress.update(old_div((cnt * 100), len(ch_list)), config.get_localized_string(60295))
+
+            for it in value:
+                if it.channel == item.channel:
+                    it.channel = key
+                if it in valid:
+                    continue
+                if mode == 'all' or (it.contentType and mode == it.contentType):
+                    if config.get_setting('result_mode') != 0:
+                        if config.get_localized_string(30992) not in it.title:
+                            it.title += typo(ch_name,'_ [] color std bold')
+                            results.append(it)
+                    else:
+                        grouped.append(it)
+                elif (mode == 'movie' and it.contentTitle) or (mode == 'tvshow' and (it.contentSerieName or it.show)):
+                    grouped.append(it)
+                else:
+                    continue
+
+            if not grouped:
+                continue
+            # to_temp[key] = grouped
+            if config.get_setting('result_mode') == 0:
+                if not config.get_setting('unify'):
+                    title = typo(ch_name,'bold') + typo(str(len(grouped)), '_ [] color std bold')
+                else:
+                    title = typo('%s %s' % (len(grouped), config.get_localized_string(70695)), 'bold')
+                # res_count += len(grouped)
+                plot=''
+
+                for it in grouped:
+                    plot += it.title +'\n'
+                ch_thumb = channeltools.get_channel_parameters(key)['thumbnail']
+                results.append(Item(channel='search', title=title,
+                                    action='get_from_temp', thumbnail=ch_thumb, itemlist=[ris.tourl() for ris in grouped], plot=plot, page=1))
+
+    # "All Together" and movie mode -> search servers
+    if config.get_setting('result_mode') == 1 and mode == 'movie':
+        valid_servers = []
+        with platformtools.progress_dialog(config.get_localized_string(30993) % item.title, config.get_localized_string(60683)) as progress:
+            with futures.ThreadPoolExecutor(max_workers=set_workers()) as executor:
+                c_results = [executor.submit(get_servers, v, module_dict) for v in valid]
+                completed = 0
+
+                for res in futures.as_completed(c_results):
+                    if progress.iscanceled():
+                        for pending in c_results:
+                            pending.cancel()
+                        break
+                    if res.result():
+                        completed += 1
+                        valid_servers.extend(res.result())
+                        progress.update(old_div(completed * 100, len(valid)))
         valid = valid_servers
-        progress.close()
 
     # send_to_temp(to_temp)
 
@@ -426,9 +437,18 @@ def settings(item):
     return platformtools.show_channel_settings(caption=config.get_localized_string(59993))
 
 
+MAX_SEARCH_WORKERS = 8
+
+
 def set_workers():
-    workers = config.get_setting('thread_number') if config.get_setting('thread_number') > 0 else None
-    return workers
+    raw = config.get_setting('thread_number')
+    try:
+        workers = int(raw) if raw is not None else 0
+    except (TypeError, ValueError):
+        workers = 0
+    if workers <= 0:
+        return min(MAX_SEARCH_WORKERS, (os.cpu_count() or 2) + 2)
+    return min(MAX_SEARCH_WORKERS, workers)
 
 
 def setting_channel_new(item):

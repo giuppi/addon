@@ -1,20 +1,21 @@
 # STATE.md — Stato Sessione & Roadmap
 
-- **Ultimo aggiornamento**: 2026-11-28 (Milestone 1 — Anti-Freeze Rete completata)
-- **Stato attuale**: Completata Milestone 1 (stub Kodi headless in `tests/`, test `pytest` TDD Red→Green su `core/httptools.py`, timeout `(connect, read)` di default, max redirect `5` con loop check, circuit breaker per `(host, service_type)` con cooldown configurabile).
-- **Blocco attesa**: Nessuno. Pronto per Milestone 2.
+- **Ultimo aggiornamento**: 2026-11-28 (Milestone 2 — Zero Freeze UI & Background completata)
+- **Stato attuale**: Completate Milestone 1 e Milestone 2 (`service.py` non bloccante con `waitForAbort` e uscita immediata su `abortRequested()`, chiusura garantita `DialogProgress*` in `try...finally` / `platformtools.progress_dialog`, `set_workers()` & `ThreadPoolExecutor` limitati a `<= 8`, rimozione busy-wait e deadlock `update_lock` in `specials/globalsearch.py`).
+- **Blocco attesa**: Nessuno. Pronto per Milestone 3.
 
-## File Modificati / Creati (Milestone 1)
-- `tests/stubs/__init__.py`, `tests/stubs/kodi_stubs.py`: stub headless stdlib per `xbmc`, `xbmcaddon`, `xbmcgui`, `xbmcplugin`, `xbmcvfs`.
-- `tests/conftest.py`: path hygiene (`lib/` appeso, non `insert(0)`) + autouse reset circuit breaker.
-- `tests/unit/__init__.py`, `tests/unit/test_httptools.py`: 9 unit test offline (timeout `0`/`None` & hang, redirect loop GET/POST, 503 ripetuti & recovery/re-open circuit breaker, cookie lock safety).
-- `core/httptools.py`: `_normalize_timeout` (`(connect, read)` >= 1s, default 5s), `_normalize_max_redirects` (default 5 + cycle check POST), `_DomainCircuitBreaker` (N=3 in 60s, cooldown default 120s configurabile via `cb_cooldown`), `with cookies_lock:`, chiusura file handle.
-- `docs/specs/CONTRACTS.md`: aggiornato contratto timeout tupla `(connect, read)`, `max_redirects=5` e circuit breaker.
+## File Modificati / Creati (Milestone 2)
+- `docs/specs/CONTRACTS.md`: congelati contratti Milestone 2 (lifecycle `service.py`/`Monitor`, `DialogProgress*` `try...finally`, cap worker `<= 8`, lock/condition `globalsearch`).
+- `tests/stubs/kodi_stubs.py`, `tests/unit/test_milestone2_ui_background.py`: 14 unit test offline (uscita immediata `service.py` su `abortRequested()`, timeout `join_threads`, `AddonMonitor` con `waitForAbort`, cap `set_workers()`/`render_items()`, deadlock/busy-wait `globalsearch`, chiusura `DialogProgress*` su eccezione/cancel).
+- `service.py`: `sys.path.append(librerias)`, `super().__init__()` in testa ad `AddonMonitor`, `self.waitForAbort()`, `run_service(monitor=...)`, `join_threads(timeout=5.0)`, `check_for_update()` con `p_dialog.close()` in `finally:`.
+- `specials/search.py`, `specials/globalsearch.py`: `set_workers()` unificato con cap `MAX_SEARCH_WORKERS = 8` (default `min(8, (os.cpu_count() or 2) + 2)`), `progress_dialog` in `channel_search`, `threading.Condition` in `getActions`, `with update_lock:` in `update`/`onAction`, `monitor.waitForAbort()`.
+- `platformcode/` (`platformtools.py`, `launcher.py`, `xbmc_videolibrary.py`, `backup.py`, `checkhost.py`, `download_and_play.py`, `elementum_download.py`, `infoplus.py`, `recaptcha.py`, `updater.py`, `xbmc_info_window.py`): aggiunto `progress_dialog`, `try...finally` sui progress dialog, `handle_wait` sicuro su `<= 0`, singolo `xbmc.Monitor()` + `waitForAbort()`, `max_workers <= 8`.
 
-## Risultati Verifica (Milestone 1)
-- `python -m pytest tests/unit -v`: **9 passed** in 0.46s (Python 3.14.10).
-- `python -m ruff check --select E9,F,E722,B core/httptools.py tests/conftest.py tests/stubs/ tests/unit/`: **All checks passed!**.
-- `python -m py_compile core/httptools.py tests/conftest.py tests/stubs/kodi_stubs.py tests/unit/test_httptools.py`: **OK (exit 0)**.
+## Risultati Verifica (Milestone 2)
+- `python -m pytest tests/unit -v`: **23 passed** in 0.93s (Python 3.14.10; 9 Milestone 1 + 14 Milestone 2).
+- `python -m ruff check --select E9,F,E722,B tests/stubs/ tests/unit/ tests/conftest.py`: **All checks passed!**.
+- `python -m ruff check --select E9,F821 service.py specials/search.py specials/globalsearch.py platformcode/ tests/stubs/ tests/unit/`: **All checks passed!**.
+- `python -m py_compile ...` sui 16 file Python modificati/creati: **OK (exit 0)**.
 
 ## Top 5 Azioni Più Urgentemente Validate (Evidenze Reali)
 

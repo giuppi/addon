@@ -62,3 +62,16 @@ Qualsiasi modifica a `core/`, `platformcode/`, `channels/`, `servers/`, `special
 | `E_PARSE_EMPTY` | Scraping ha restituito 0 match inattesi | Log diagnostico + `[]` |
 | `E_JS_UNSUPPORTED` | `js2py`/runtime JS non disponibile su Python 3.12+ | Messaggio "Server non compatibile" invece di crash |
 | `E_PATH_INVALID` | Path download non valido / traversal rilevato | Blocco scrittura + errore azionabile |
+
+## 6. Contratto Zero Freeze UI & Background (Milestone 2: `service.py`, `platformcode/`, Ricerca Globale)
+- **Lifecycle `service.py` & `xbmc.Monitor`**:
+  - `AddonMonitor.__init__()` chiama `super(AddonMonitor, self).__init__()` in testa; eventuali attese di avvio (`update_wait`) usano `self.waitForAbort(wait / 1000.0)` invece di `xbmc.sleep()`, interrompendo immediatamente se `abortRequested()` è `True`.
+  - Il loop di servizio (`run_service(monitor=...)`) controlla `monitor.abortRequested()` prima di ogni iterazione e usa `monitor.waitForAbort(1)`, uscendo immediatamente su abort con `join_threads(timeout=...)` limitato e `db.close()`.
+  - I loop di attesa/polling in `platformcode/` e ricerca globale usano un'unica istanza `xbmc.Monitor()` e `monitor.waitForAbort(seconds)` invece di `time.sleep()`/`xbmc.sleep()`.
+- **Ciclo di Vita `DialogProgress` / `DialogProgressBG`**:
+  - Ogni `DialogProgress` / `DialogProgressBG` (incluso tramite `platformtools.progress_dialog(heading, message="", background=False)`) garantisce `.close()` in `try...finally` su uscita normale, cancellazione o eccezione.
+  - `platformtools.handle_wait(time_to_wait, title, text)` gestisce `time_to_wait <= 0` senza `ZeroDivisionError`, usa `monitor.waitForAbort(1)` e chiude il dialogo in `try...finally`.
+- **Limite Worker Concorrenti & Lock Safety**:
+  - `set_workers()` in `specials/search.py` e `specials/globalsearch.py` non restituisce mai `None` né valori illimitati: `MAX_SEARCH_WORKERS = 8`; se `thread_number` è assente o `<= 0` usa `min(8, (os.cpu_count() or 2) + 2)`, altrimenti `min(8, max(1, int(thread_number)))`.
+  - Tutti i `ThreadPoolExecutor` in `platformcode/` usano `max_workers` esplicito e limitato (`<= 8`).
+  - `specials/globalsearch.py`: `getActions()` non esegue busy-wait (usa `threading.Condition`), e `update_lock` è sempre acquisito con `with update_lock:` (nessun deadlock su `self.exit`).

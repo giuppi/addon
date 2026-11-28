@@ -18,6 +18,7 @@ else:
 
 
 import os, xbmc, xbmcgui, xbmcplugin
+from contextlib import contextmanager
 from past.utils import old_div
 from channelselector import get_thumb
 from core import scrapertools
@@ -89,8 +90,17 @@ def dialog_progress_bg(heading, message=""):
         dialog = xbmcgui.DialogProgressBG()
         dialog.create(heading, message)
         return dialog
-    except:
+    except Exception:
         return dialog_progress(heading, message)
+
+
+@contextmanager
+def progress_dialog(heading, message="", background=False):
+    dialog = dialog_progress_bg(heading, message) if background else dialog_progress(heading, message)
+    try:
+        yield dialog
+    finally:
+        dialog.close()
 
 
 def dialog_input(default="", heading="", hidden=False):
@@ -397,7 +407,7 @@ def render_items(itemlist, parent_item):
 
     r_list = []
 
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(itemlist)))) as executor:
         searchList = [executor.submit(setItem, i, item, parent_item) for i, item in enumerate(itemlist)]
         for res in futures.as_completed(searchList):
             r_list.append(res.result())
@@ -1288,22 +1298,24 @@ def alert_unsopported_server():
 
 def handle_wait(time_to_wait, title, text):
     logger.debug("handle_wait(time_to_wait=%d)" % time_to_wait)
-    espera = dialog_progress(' ' + title, "")
+    if time_to_wait <= 0:
+        return True
 
+    monitor = xbmc.Monitor()
     secs = 0
     increment = int(old_div(100, time_to_wait))
 
     cancelled = False
-    while secs < time_to_wait:
-        secs += 1
-        percent = increment * secs
-        secs_left = str((time_to_wait - secs))
-        remaining_display = config.get_localized_string(70176) + secs_left + config.get_localized_string(70177)
-        espera.update(percent, ' ' + text, remaining_display)
-        xbmc.sleep(1000)
-        if espera.iscanceled():
-            cancelled = True
-            break
+    with progress_dialog(' ' + title, "") as espera:
+        while secs < time_to_wait:
+            secs += 1
+            percent = increment * secs
+            secs_left = str((time_to_wait - secs))
+            remaining_display = config.get_localized_string(70176) + secs_left + config.get_localized_string(70177)
+            espera.update(percent, ' ' + text, remaining_display)
+            if monitor.waitForAbort(1) or espera.iscanceled():
+                cancelled = True
+                break
 
     if cancelled:
         logger.debug('Wait canceled')
@@ -1631,7 +1643,7 @@ def play_torrent(item, xlistitem, mediaurl):
             addon = xbmcaddon.Addon(id='plugin.video.elementum')
             if addon.getSetting('download_storage') == '0':
                 addon.setSetting('download_storage', '1')
-                xbmc.sleep(3000)
+                xbmc.Monitor().waitForAbort(3)
             xbmc.executebuiltin("PlayMedia(" + torrent_options[selection][1] % mediaurl + ")")
 
 
@@ -1670,15 +1682,20 @@ def resume_playback(played_time):
                 self.close()
 
 
+    monitor = xbmc.Monitor()
     if played_time and played_time > 30:
         if config.get_setting('resume_menu') == 0:  # Resume Menu matches Custom Theme
             Dialog = ResumePlayback('ResumePlayback.xml', config.get_runtime_path(), played_time=played_time)
-            Dialog.show()
-            t = 0
-            while not Dialog.is_close() and t < 100:
-                t += 1
-                xbmc.sleep(100)
-            if not Dialog.Resume: played_time = 0
+            try:
+                Dialog.show()
+                t = 0
+                while not Dialog.is_close() and t < 100:
+                    t += 1
+                    if monitor.waitForAbort(0.1):
+                        break
+                if not Dialog.Resume: played_time = 0
+            finally:
+                Dialog.close()
         else:  # Resume Menu matches Skin Theme
             m, s = divmod(played_time, 60)
             h, m = divmod(m, 60)
@@ -1693,7 +1710,7 @@ def resume_playback(played_time):
             if idx in [-1, 1]: played_time = 0
 
     else: played_time = 0
-    xbmc.sleep(300)
+    monitor.waitForAbort(0.3)
     return played_time
 
 ##### INPUTSTREM #####
@@ -1823,8 +1840,10 @@ def fakeVideo(sleep = False):
     if len(sys.argv) > 1:
         mediaurl = os.path.join(config.get_runtime_path(), "resources", "fakevideo.mp4")
         xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, xbmcgui.ListItem(path=mediaurl))
+        monitor = xbmc.Monitor()
         while not is_playing():
-            xbmc.sleep(200)
+            if monitor.waitForAbort(0.2):
+                break
         xbmc.Player().stop()
 
 

@@ -250,17 +250,21 @@ class SearchWindow(xbmcgui.WindowXMLDialog):
                 self.close()
                 from platformcode.launcher import run
                 run(item)
-                xbmc.sleep(500)
-                while xbmc.Player().isPlaying():
-                    xbmc.sleep(500)
+                monitor = xbmc.Monitor()
+                if not monitor.waitForAbort(0.5):
+                    while xbmc.Player().isPlaying():
+                        if monitor.waitForAbort(0.5):
+                            break
                 modal()
             elif config.get_setting('autoplay'):
                 item.quality = self.getControl(RECOMANDED).getSelectedItem().getProperty('quality')
                 getattr(self.channel, item.action)(item)
                 self.close()
-                xbmc.sleep(500)
-                while xbmc.Player().isPlaying():
-                    xbmc.sleep(500)
+                monitor = xbmc.Monitor()
+                if not monitor.waitForAbort(0.5):
+                    while xbmc.Player().isPlaying():
+                        if monitor.waitForAbort(0.5):
+                            break
                 modal()
             else:
                 pos = self.getControl(RECOMANDED).getSelectedPosition()
@@ -332,11 +336,14 @@ class TrailerWindow(xbmcgui.WindowXMLDialog):
         if control_id in [TRAILERS]:
             selected = self.getControl(TRAILERS).getSelectedItem()
             platformtools.play_video(Item(title=selected.getProperty('title'), action='play', url=selected.getProperty('url'), server='youtube'))
+            monitor = xbmc.Monitor()
             while not xbmc.Player().isPlaying():
-                xbmc.sleep(100)
+                if monitor.waitForAbort(0.1):
+                    break
             self.close()
             while xbmc.Player().isPlaying():
-                xbmc.sleep(100)
+                if monitor.waitForAbort(0.1):
+                    break
             modal()
 
     def onAction(self, action):
@@ -525,7 +532,7 @@ def get_movies(info):
         ret['tmdb_id'] = movie.get('id',0)
         if ret not in movies: movies.append(ret)
     itemlist = []
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(movies)))) as executor:
         List = [executor.submit(add_infoLabels, movie) for movie in movies]
         for res in futures.as_completed(List):
             if res.result():
