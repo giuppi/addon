@@ -98,7 +98,7 @@ def check(background=False):
                 if len(commitJson['files']) > 50:
                     localCommitFile.close()
                     c['sha'] = updateFromZip('Aggiornamento in corso...')
-                    localCommitFile = open(os.path.join(xbmc.translatePath("special://home/addons/"), 'plugin.video.s4me', trackingFile), 'w')  # il file di tracking viene eliminato, lo ricreo
+                    localCommitFile = open(os.path.join(config.translate_path("special://home/addons/"), 'plugin.video.s4me', trackingFile), 'w')  # il file di tracking viene eliminato, lo ricreo
                     changelog += commitJson['commit']['message'] + "\n"
                     poFilesChanged = True
                     serviceChanged = True
@@ -146,7 +146,7 @@ def check(background=False):
             localCommitFile.close()
             c['sha'] = updateFromZip('Aggiornamento in corso...')
             localCommitFile = open(
-                os.path.join(xbmc.translatePath("special://home/addons/"), 'plugin.video.s4me', trackingFile),
+                os.path.join(config.translate_path("special://home/addons/"), 'plugin.video.s4me', trackingFile),
                 'w')  # il file di tracking viene eliminato, lo ricreo
 
         localCommitFile.seek(0)
@@ -201,7 +201,7 @@ def calcCurrHash():
         logger.info('Non sono riuscito a trovare il commit attuale, scarico lo zip')
         hash = updateFromZip()
         # se ha scaricato lo zip si trova di sicuro all'ultimo commit
-        localCommitFile = open(os.path.join(xbmc.translatePath("special://home/addons/"), 'plugin.video.s4me', trackingFile), 'w')
+        localCommitFile = open(os.path.join(config.translate_path("special://home/addons/"), 'plugin.video.s4me', trackingFile), 'w')
         localCommitFile.write(hash if hash else lastCommitSha)
         localCommitFile.close()
 
@@ -230,8 +230,8 @@ def updateFromZip(message=config.get_localized_string(80050)):
         dp.update(0)
 
         remotefilename = 'https://github.com/' + user + "/" + repo + "/archive/" + branch + ".zip"
-        localfilename = filetools.join(xbmc.translatePath("special://home/addons/"), "plugin.video.s4me.update.zip")
-        destpathname = xbmc.translatePath("special://home/addons/")
+        localfilename = filetools.join(config.translate_path("special://home/addons/"), "plugin.video.s4me.update.zip")
+        destpathname = config.translate_path("special://home/addons/")
         extractedDir = filetools.join(destpathname, "addon-" + branch)
 
         logger.info("remotefilename=%s" % remotefilename)

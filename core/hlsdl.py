@@ -26,11 +26,28 @@
 #   SEMPRE quale backend e' stato trovato (o perche' no).
 # ------------------------------------------------------------
 
-import os, re, time, subprocess, traceback
+import os, re, time, subprocess, threading, traceback
 from platformcode import logger
 
 FFMPEG = 'ffmpeg'      # percorso completo se un giorno lo installi
 WORKERS = 6            # connessioni parallele (6 = safe per il CDN)
+DEFAULT_CHUNK_TIMEOUT = 10
+DEFAULT_FFMPEG_TIMEOUT = 1800
+
+_STATE = threading.local()
+
+
+def _set_canceled(flag):
+    _STATE.canceled = bool(flag)
+
+
+def was_canceled():
+    """Return True if the last HLS download on the current thread was canceled from UI/abort."""
+    return bool(getattr(_STATE, 'canceled', False))
+
+
+class _DownloadCanceled(Exception):
+    pass
 
 
 def _notify(msg):
@@ -45,14 +62,14 @@ _AES_BACKEND = None
 
 
 class _ProgressWithPct(object):
-    """DialogProgressBG che mostra 'Titolo [xx%]' nell'heading,
-    aggiornato a ogni update(pct)."""
+    """Progress dialog (BG o cancellabile) che mostra 'Titolo [xx%]' nell'heading."""
 
-    def __init__(self):
+    def __init__(self, cancelable=False):
+        self._cancelable = bool(cancelable)
+        self._heading = 'HLS download'
         try:
             import xbmcgui
-            self._d = xbmcgui.DialogProgressBG()
-            self._heading = 'HLS download'
+            self._d = xbmcgui.DialogProgress() if self._cancelable else xbmcgui.DialogProgressBG()
         except Exception:
             self._d = None
 
@@ -71,10 +88,24 @@ class _ProgressWithPct(object):
             return
         try:
             p = max(0, min(100, int(pct)))
-            self._d.update(p, '%s [%d%%]' % (self._heading, p),
-                           msg if msg else '')
+            self._d.update(p, '%s [%d%%]' % (self._heading, p))
+        except TypeError:
+            try:
+                p = max(0, min(100, int(pct)))
+                self._d.update(p, '%s [%d%%]' % (self._heading, p), msg if msg else '')
+            except Exception:
+                pass
         except Exception:
             pass
+
+    def iscanceled(self):
+        if self._d is None:
+            return False
+        try:
+            fn = getattr(self._d, 'iscanceled', None)
+            return bool(fn()) if callable(fn) else False
+        except Exception:
+            return False
 
     def close(self):
         if self._d is None:
@@ -85,15 +116,46 @@ class _ProgressWithPct(object):
             pass
 
 
-def _progress():
+def _progress(cancelable=False):
     try:
-        return _ProgressWithPct()
+        return _ProgressWithPct(cancelable=cancelable)
     except Exception:
         class _N:
             def create(self, *a, **k): pass
             def update(self, *a, **k): pass
-            def close(self, *a, **k): pass
+            def iscanceled(self): return False
+            def close(self): pass
         return _N()
+
+
+def _make_monitor():
+    try:
+        import xbmc
+        return xbmc.Monitor()
+    except Exception:
+        class _M:
+            def abortRequested(self): return False
+            def waitForAbort(self, timeout=0):
+                time.sleep(min(0.25, timeout))
+                return False
+        return _M()
+
+
+def _is_aborted(prog, monitor):
+    if monitor is not None:
+        try:
+            if monitor.abortRequested():
+                return True
+        except Exception:
+            pass
+    if prog is not None:
+        try:
+            fn = getattr(prog, 'iscanceled', None)
+            if callable(fn) and fn():
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def _abs(base, u):
@@ -272,8 +334,10 @@ def _parse_ext_x_key(line):
 
 # ------------------------------------------------------------ ffmpeg ----
 
-def download_hls_ffmpeg(m3u8_url, dest, headers=None, ua=None):
+def download_hls_ffmpeg(m3u8_url, dest, headers=None, ua=None, progress=None,
+                        cancelable=False, timeout=DEFAULT_FFMPEG_TIMEOUT):
     """Remux senza ricodifica. Se ffmpeg non c'e', ritorna None -> fallback."""
+    _set_canceled(False)
     cmd = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y']
     if ua:
         cmd += ['-user_agent', ua]
@@ -290,21 +354,58 @@ def download_hls_ffmpeg(m3u8_url, dest, headers=None, ua=None):
             os.makedirs(d, exist_ok=True)
     except Exception:
         pass
+
+    monitor = _make_monitor()
+    prog = progress if progress is not None else (_progress(cancelable=True) if cancelable else None)
+    if prog is not None and progress is None:
+        prog.create(os.path.basename(dest).rsplit('.', 1)[0], '')
+
     out = b''
+    p = None
     try:
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        out, _ = p.communicate()
+        deadline = time.monotonic() + max(10, float(timeout))
+        while p.poll() is None:
+            if _is_aborted(prog, monitor):
+                _set_canceled(True)
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except Exception:
+                    p.kill()
+                try:
+                    if os.path.isfile(dest):
+                        os.remove(dest)
+                except Exception:
+                    pass
+                logger.info('hlsdl ffmpeg: annullato da UI/abort')
+                return None
+            if time.monotonic() > deadline:
+                p.terminate()
+                try:
+                    p.wait(timeout=3)
+                except Exception:
+                    p.kill()
+                logger.error('hlsdl ffmpeg: timeout (%ss)' % timeout)
+                return None
+            if monitor.waitForAbort(0.25):
+                _set_canceled(True)
+        out, _ = p.communicate(timeout=5)
     except FileNotFoundError:
         logger.info('hlsdl: ffmpeg non installato -> fallback Python')
         return None
     except Exception:
         logger.error('hlsdl ffmpeg: ' + traceback.format_exc()[-300:])
         return None
-    if p.returncode == 0 and os.path.isfile(dest) and os.path.getsize(dest) > 0:
+    finally:
+        if prog is not None and progress is None:
+            prog.close()
+
+    if p is not None and p.returncode == 0 and os.path.isfile(dest) and os.path.getsize(dest) > 0:
         logger.info('hlsdl ffmpeg ok: %s (%d byte)' % (dest, os.path.getsize(dest)))
         return dest
     logger.error('hlsdl ffmpeg fallito (%s): %s'
-                 % (p.returncode, (out or b'')[-400:]))
+                 % (p.returncode if p else '?', (out or b'')[-400:]))
     try:
         if os.path.isfile(dest):
             os.remove(dest)
@@ -315,25 +416,37 @@ def download_hls_ffmpeg(m3u8_url, dest, headers=None, ua=None):
 
 # ------------------------------------------------------------ python ----
 
-def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKERS):
+def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKERS,
+                        chunk_timeout=DEFAULT_CHUNK_TIMEOUT, progress=None,
+                        cancelable=False):
     """Fallback senza ffmpeg: segmenti IN PARALLELO, scritti IN ORDINE.
     AES-128 supportato (discovery multi-livello).
     [RESUME] sidecar <dest>.hlsdl: al rilancio salta i segmenti gia'
     scritti e APPENDE — niente ripartenza da 0 dopo crash/riavvio.
     [MEM-FIX] finestra scorrevole: solo ~workers*3 segmenti in volo.
     [PATIENT] retry con backoff ~40s per segmento."""
-    import requests
+    try:
+        from lib import requests
+        from lib.requests.adapters import HTTPAdapter
+    except ImportError:
+        import requests
+        from requests.adapters import HTTPAdapter
     from collections import deque
-    from requests.adapters import HTTPAdapter
     from concurrent.futures import ThreadPoolExecutor
 
+    _set_canceled(False)
+    chunk_timeout = max(1, int(chunk_timeout or DEFAULT_CHUNK_TIMEOUT))
+    req_timeout = (5, chunk_timeout)
+    monitor = _make_monitor()
+    cancel_event = threading.Event()
     sidecar = dest_ts + '.hlsdl'
 
     # --- [RESUME] segmenti gia' scritti? ---
     resume_from = 0
     if os.path.isfile(sidecar) and os.path.isfile(dest_ts):
         try:
-            resume_from = int(open(sidecar).read().strip() or 0)
+            with open(sidecar) as _sf:
+                resume_from = int(_sf.read().strip() or 0)
         except Exception:
             resume_from = 0
     if resume_from < 0:
@@ -347,29 +460,75 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
     s.mount('http://', adapter)
     s.mount('https://', adapter)
 
+    prog = progress if progress is not None else _progress(cancelable=cancelable)
+    prog.create(os.path.basename(dest_ts).rsplit('.', 1)[0], '')
+
+    def _check_cancel():
+        if cancel_event.is_set() or _is_aborted(prog, monitor):
+            cancel_event.set()
+            _set_canceled(True)
+            raise _DownloadCanceled()
+
     def get(u, binary=False, tries=6):
-        """[PATIENT] retry con backoff: 1+2+4+8+16+20s ≈ 40s di tolleranza
-        per segmento — assorbe blip VPN e pause del CDN senza abortire."""
+        """[PATIENT] retry con backoff e lettura streaming con chunk timeout."""
         last = None
         for attempt in range(tries):
+            _check_cancel()
             if attempt:
-                time.sleep(min(20, 2 ** (attempt - 1)))
+                wait_s = min(20, 2 ** (attempt - 1))
+                end_wait = time.monotonic() + wait_s
+                while time.monotonic() < end_wait:
+                    _check_cancel()
+                    monitor.waitForAbort(min(0.5, max(0.05, end_wait - time.monotonic())))
             try:
-                r = s.get(u, timeout=30)
-                r.raise_for_status()
-                return r.content if binary else r.text
+                r = s.get(u, timeout=req_timeout, stream=True)
+                try:
+                    r.raise_for_status()
+                    if binary:
+                        buf = bytearray()
+                        for chunk in r.iter_content(chunk_size=65536):
+                            _check_cancel()
+                            if chunk:
+                                buf.extend(chunk)
+                        return bytes(buf)
+                    chunks = []
+                    for chunk in r.iter_content(chunk_size=65536):
+                        _check_cancel()
+                        if chunk:
+                            chunks.append(chunk)
+                    if chunks and isinstance(chunks[0], bytes):
+                        enc = getattr(r, 'encoding', None) or 'utf-8'
+                        return b''.join(chunks).decode(enc, errors='replace')
+                    return ''.join(chunks) if chunks else getattr(r, 'text', '')
+                finally:
+                    try:
+                        r.close()
+                    except Exception:
+                        pass
+            except _DownloadCanceled:
+                raise
             except Exception as e:
                 last = e
         raise last
 
-    data = get(m3u8_url)
-    if '#EXT-X-STREAM-INF' in data:                # master -> variante max
-        pairs = re.findall(r'#EXT-X-STREAM-INF[^\n]*BANDWIDTH=(\d+)[^\n]*\n([^\n#][^\n]*)', data)
-        if not pairs:
-            logger.error('hlsdl: master senza varianti leggibili')
-            return None
-        best = max(pairs, key=lambda p: int(p[0]))[1].strip()
-        data = get(_abs(m3u8_url, best))
+    try:
+        data = get(m3u8_url)
+        if '#EXT-X-STREAM-INF' in data:                # master -> variante max
+            pairs = re.findall(r'#EXT-X-STREAM-INF[^\n]*BANDWIDTH=(\d+)[^\n]*\n([^\n#][^\n]*)', data)
+            if not pairs:
+                logger.error('hlsdl: master senza varianti leggibili')
+                prog.close()
+                return None
+            best = max(pairs, key=lambda p: int(p[0]))[1].strip()
+            data = get(_abs(m3u8_url, best))
+    except _DownloadCanceled:
+        logger.info('hlsdl: download playlist annullato da UI/abort')
+        prog.close()
+        return None
+    except Exception:
+        logger.error('hlsdl playlist: ' + traceback.format_exc()[-300:])
+        prog.close()
+        return None
 
     # --- parsing playlist: segmenti + chiavi correnti + sequence ---
     segs = []          # (url, key_dict|None, media_sequence)
@@ -392,6 +551,7 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
                 logger.error('hlsdl: metodo chiave non supportato: %s (serve ffmpeg)'
                              % k['method'])
                 _notify('cifratura non supportata: installa ffmpeg')
+                prog.close()
                 return None
         elif line and not line.startswith('#'):
             segs.append((_abs(m3u8_url, line), cur_key, seq))
@@ -399,6 +559,7 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
 
     if not segs:
         logger.error('hlsdl: nessun segmento nella playlist')
+        prog.close()
         return None
 
     # --- [RESUME] sanity: il sidecar non puo' superare la playlist ---
@@ -415,15 +576,22 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
         if name is None:
             logger.error('hlsdl: playlist cifrata ma nessun backend AES '
                          '(vedi log discovery qui sopra).')
+            prog.close()
             return None
         logger.info('hlsdl: playlist cifrata AES-128, backend: %s' % name)
-        for _, k, _sq in segs[resume_from:]:
-            if k and k['uri'] not in keys:
-                kb = get(_abs(m3u8_url, k['uri']), binary=True)
-                if len(kb) != 16:
-                    logger.error('hlsdl: chiave AES di %d byte (attesi 16)' % len(kb))
-                    return None
-                keys[k['uri']] = kb
+        try:
+            for _, k, _sq in segs[resume_from:]:
+                if k and k['uri'] not in keys:
+                    kb = get(_abs(m3u8_url, k['uri']), binary=True)
+                    if len(kb) != 16:
+                        logger.error('hlsdl: chiave AES di %d byte (attesi 16)' % len(kb))
+                        prog.close()
+                        return None
+                    keys[k['uri']] = kb
+        except _DownloadCanceled:
+            logger.info('hlsdl: scaricamento chiavi AES annullato da UI/abort')
+            prog.close()
+            return None
 
     m = re.search(r'#EXT-X-MAP:URI="?([^",\s]+)"?', data)   # fMP4: init segment
     init_uri = _abs(m3u8_url, m.group(1)) if m else None
@@ -443,9 +611,6 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
                    workers, INFLIGHT, resume_from))
 
     # [COSMETIC] titolo del film nell'heading (senza estensione)
-    prog = _progress()
-    prog.create(os.path.basename(dest_ts).rsplit('.', 1)[0], '')
-
     ok = 0                      # segmenti scritti IN QUESTA sessione
     t0 = time.time()
     bytes_done = 0
@@ -480,8 +645,10 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
                 f.write(get(init_uri, binary=True))
             _submit_more(INFLIGHT)
             while window:
+                _check_cancel()
                 fut = window.popleft()
                 content = fut.result()
+                _check_cancel()
                 f.write(content)
                 ok += 1
                 bytes_done += len(content)
@@ -497,16 +664,26 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
                         logger.info('hlsdl: %d%% (%.1f MB/s medi)' %
                                     (int(pct * 100), bytes_done / dt / 1e6))
                     next_ms += 0.1
+    except _DownloadCanceled:
+        cancel_event.set()
+        _set_canceled(True)
+        for fut in window:
+            fut.cancel()
+        logger.info('hlsdl: download annullato da UI/abort al segmento %d/%d'
+                    % (resume_from + ok, len(segs)))
     except Exception:
         logger.error('hlsdl segmento %d/%d: %s'
                      % (resume_from + ok + 1, len(segs),
                         traceback.format_exc()[-300:]))
     finally:
-        ex.shutdown(wait=True)
+        if cancel_event.is_set():
+            ex.shutdown(wait=False)
+        else:
+            ex.shutdown(wait=True)
         _save_sidecar()
         prog.close()
 
-    if resume_from + ok == len(segs):
+    if not cancel_event.is_set() and resume_from + ok == len(segs):
         # completo: il sidecar non serve piu'
         try:
             os.remove(sidecar)
@@ -521,15 +698,22 @@ def download_hls_python(m3u8_url, dest_ts, headers=None, ua=None, workers=WORKER
     return None
 
 
-def download(m3u8_url, dest_base, headers=None, ua=None):
+def download(m3u8_url, dest_base, headers=None, ua=None,
+             chunk_timeout=DEFAULT_CHUNK_TIMEOUT, cancelable=False, progress=None):
     """Entry point: ffmpeg (.mp4) se c'e', altrimenti Python parallelo (.ts)."""
+    _set_canceled(False)
     if not m3u8_url:
         return None
-    r = download_hls_ffmpeg(m3u8_url, dest_base + '.mp4', headers, ua)
+    r = download_hls_ffmpeg(m3u8_url, dest_base + '.mp4', headers, ua,
+                            progress=progress, cancelable=cancelable)
     if r:
         _notify('Download completato')
         return r
-    r = download_hls_python(m3u8_url, dest_base + '.ts', headers, ua)
+    if was_canceled():
+        return None
+    r = download_hls_python(m3u8_url, dest_base + '.ts', headers, ua,
+                            chunk_timeout=chunk_timeout, progress=progress,
+                            cancelable=cancelable)
     if r:
         _notify('Download completato')
     return r

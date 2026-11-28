@@ -2,8 +2,9 @@
 import xbmc, sys, xbmcgui, os, xbmcvfs, traceback
 from platformcode import config, logger
 
-librerias = xbmc.translatePath(os.path.join(config.get_runtime_path(), 'lib'))
-sys.path.insert(0, librerias)
+librerias = xbmcvfs.translatePath(os.path.join(config.get_runtime_path(), 'lib'))
+if librerias not in sys.path:
+    sys.path.append(librerias)
 
 from core.item import Item
 from lib.sambatools import libsmb as samba
@@ -14,7 +15,7 @@ mediatype = ''
 
 
 def exists(path, silent=False, vfs=True):
-    path = xbmc.translatePath(path)
+    path = config.translate_path(path)
     try:
         if vfs:
             result = bool(xbmcvfs.exists(path))
@@ -47,31 +48,32 @@ def join(*paths):
 
 
 def search_paths(Id):
-    records = execute_sql('SELECT idPath FROM tvshowlinkpath WHERE idShow LIKE "%s"' % Id)
+    records = execute_sql('SELECT idPath FROM tvshowlinkpath WHERE idShow LIKE ?', (Id,)) or []
     if len(records) >= 1:
         for record in records:
-            path_records = execute_sql('SELECT strPath FROM path WHERE idPath LIKE "%s"' % record[0])
+            path_records = execute_sql('SELECT strPath FROM path WHERE idPath LIKE ?', (record[0],)) or []
             for path in path_records:
                 if config.get_setting('videolibrarypath') in path[0] and exists(join(path[0], 'tvshow.nfo')):
                     return path[0]
     return ''
 
 
-def execute_sql(sql):
+def execute_sql(sql, params=()):
     logger.debug()
     file_db = ""
     records = None
 
     # We look for the archive of the video database according to the version of kodi
     video_db = config.get_platform(True)['video_db']
+    db_dir = config.translate_path("special://userdata/Database")
     if video_db:
-        file_db = os.path.join(xbmc.translatePath("special://userdata/Database"), video_db)
+        file_db = os.path.join(db_dir, video_db)
 
     # alternative method to locate the database
     if not file_db or not os.path.exists(file_db):
         file_db = ""
-        for f in os.listdir(xbmc.translatePath("special://userdata/Database")):
-            path_f = os.path.join(xbmc.translatePath("special://userdata/Database"), f)
+        for f in os.listdir(db_dir):
+            path_f = os.path.join(db_dir, f)
 
             if os.path.isfile(path_f) and f.lower().startswith('myvideos') and f.lower().endswith('.db'):
                 file_db = path_f
@@ -86,7 +88,7 @@ def execute_sql(sql):
             cursor = conn.cursor()
 
             logger.debug("Running sql: %s" % sql)
-            cursor.execute(sql)
+            cursor.execute(sql, params)
             conn.commit()
 
             records = cursor.fetchall()
@@ -94,11 +96,11 @@ def execute_sql(sql):
                 if len(records) == 1 and records[0][0] is None:
                     records = []
 
-            conn.close()
             logger.debug("Query executed. Records: %s" % len(records))
 
-        except:
+        except Exception:
             logger.error("Error executing sql query")
+        finally:
             if conn:
                 conn.close()
 

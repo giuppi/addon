@@ -133,7 +133,7 @@ def sync_trakt_addon(path_folder):
                  "special://home/addons/script.trakt/"]
 
         for path in paths:
-            sys.path.append(xbmc.translatePath(path))
+            sys.path.append(config.translate_path(path))
 
         # the series seen is obtained
         try:
@@ -700,7 +700,7 @@ def set_content(content_type, silent=False, custom=False):
             strContent = 'movies'
             scanRecursive = 2147483647
             strScraper = values[seleccion]
-            path_settings = xbmc.translatePath("special://profile/addon_data/{}/settings.xml".format(strScraper))
+            path_settings = config.translate_path("special://profile/addon_data/{}/settings.xml".format(strScraper))
             if not os.path.exists(path_settings):
                 logger.debug("%s: %s" % (content_type, path_settings + " doesn't exist"))
                 return continuar
@@ -715,7 +715,7 @@ def set_content(content_type, silent=False, custom=False):
             strContent = 'tvshows'
             scanRecursive = 0
             strScraper = values[seleccion]
-            path_settings = xbmc.translatePath("special://profile/addon_data/{}/settings.xml".format(strScraper))
+            path_settings = config.translate_path("special://profile/addon_data/{}/settings.xml".format(strScraper))
             if not os.path.exists(path_settings):
                 logger.debug("%s: %s" % (content_type, path_settings + " doesn't exist"))
                 return continuar
@@ -1001,7 +1001,7 @@ def check_db(code):
         logger.debug('sql: ' + sql)
         nun_records, records = execute_sql_kodi(sql)
         if records:
-            path_list += [xbmc.translatePath(r[0]) for r in records]
+            path_list += [config.translate_path(r[0]) for r in records]
     return path_list
 
 
@@ -1022,14 +1022,15 @@ def execute_sql_kodi(sql):
 
     # We look for the archive of the video database according to the version of kodi
     video_db = config.get_platform(True)['video_db']
+    db_dir = config.translate_path("special://userdata/Database")
     if video_db:
-        file_db = filetools.join(xbmc.translatePath("special://userdata/Database"), video_db)
+        file_db = filetools.join(db_dir, video_db)
 
     # alternative method to locate the database
     if not file_db or not filetools.exists(file_db):
         file_db = ""
-        for f in filetools.listdir(xbmc.translatePath("special://userdata/Database")):
-            path_f = filetools.join(xbmc.translatePath("special://userdata/Database"), f)
+        for f in filetools.listdir(db_dir):
+            path_f = filetools.join(db_dir, f)
 
             if filetools.isfile(path_f) and f.lower().startswith('myvideos') and f.lower().endswith('.db'):
                 file_db = path_f
@@ -1082,7 +1083,7 @@ def check_sources(new_movies_path='', new_tvshows_path=''):
     new_movies_path = format_path(new_movies_path)
     new_tvshows_path = format_path(new_tvshows_path)
 
-    SOURCES_PATH = xbmc.translatePath("special://userdata/sources.xml")
+    SOURCES_PATH = config.translate_path("special://userdata/sources.xml")
     if filetools.isfile(SOURCES_PATH):
         xmldoc = minidom.parse(SOURCES_PATH)
 
@@ -1109,7 +1110,7 @@ def check_sources(new_movies_path='', new_tvshows_path=''):
 def update_sources(new='', old=''):
     if new == old: return
 
-    SOURCES_PATH = xbmc.translatePath("special://userdata/sources.xml")
+    SOURCES_PATH = config.translate_path("special://userdata/sources.xml")
     if filetools.isfile(SOURCES_PATH):
         xmldoc = minidom.parse(SOURCES_PATH)
     else:

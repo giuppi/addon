@@ -147,6 +147,67 @@ class _DialogProgressBG(_DialogProgress):
         return self.closed
 
 
+class _Actor:
+    def __init__(self, name="", role="", order=0, thumbnail=""):
+        self.name = name
+        self.role = role
+        self.order = order
+        self.thumbnail = thumbnail
+
+
+class _InfoTagVideo:
+    def __init__(self):
+        self.fields = {}
+        self.cast = []
+        self.unique_ids = {}
+
+    def setTitle(self, v): self.fields["title"] = v
+    def setOriginalTitle(self, v): self.fields["originaltitle"] = v
+    def setPlot(self, v): self.fields["plot"] = v
+    def setPlotOutline(self, v): self.fields["plotoutline"] = v
+    def setTagline(self, v): self.fields["tagline"] = v
+    def setYear(self, v): self.fields["year"] = int(v)
+    def setPremiered(self, v): self.fields["premiered"] = v
+    def setFirstAired(self, v): self.fields["aired"] = v
+    def setDateAdded(self, v): self.fields["dateadded"] = v
+    def setRating(self, v): self.fields["rating"] = float(v)
+    def setVotes(self, v): self.fields["votes"] = int(v)
+    def setUserRating(self, v): self.fields["userrating"] = int(v)
+    def setDuration(self, v): self.fields["duration"] = int(v)
+    def setSeason(self, v): self.fields["season"] = int(v)
+    def setEpisode(self, v): self.fields["episode"] = int(v)
+    def setSortSeason(self, v): self.fields["sortseason"] = int(v)
+    def setSortEpisode(self, v): self.fields["sortepisode"] = int(v)
+    def setSortTitle(self, v): self.fields["sorttitle"] = v
+    def setTvShowTitle(self, v): self.fields["tvshowtitle"] = v
+    def setTvShowStatus(self, v): self.fields["status"] = v
+    def setMediaType(self, v): self.fields["mediatype"] = v
+    def setMpaa(self, v): self.fields["mpaa"] = v
+    def setGenres(self, v): self.fields["genre"] = list(v)
+    def setCountries(self, v): self.fields["country"] = list(v)
+    def setStudios(self, v): self.fields["studio"] = list(v)
+    def setDirectors(self, v): self.fields["director"] = list(v)
+    def setWriters(self, v): self.fields["writer"] = list(v)
+    def setTags(self, v): self.fields["tag"] = list(v)
+    def setTrailer(self, v): self.fields["trailer"] = v
+    def setDbId(self, v): self.fields["dbid"] = int(v)
+    def setIMDBNumber(self, v): self.fields["imdbnumber"] = v
+    def setUniqueIDs(self, v, defaultdef=""):
+        self.unique_ids.update(v)
+    def setPlaycount(self, v): self.fields["playcount"] = int(v)
+    def setLastPlayed(self, v): self.fields["lastplayed"] = v
+    def setTop250(self, v): self.fields["top250"] = int(v)
+    def setTrackNumber(self, v): self.fields["tracknumber"] = int(v)
+    def setEpisodeGuide(self, v): self.fields["episodeguide"] = v
+    def setSet(self, v): self.fields["set"] = v
+    def setSetId(self, v): self.fields["setid"] = int(v)
+    def setSetOverview(self, v): self.fields["setoverview"] = v
+    def setShowLinks(self, v): self.fields["showlink"] = list(v)
+    def setPath(self, v): self.fields["path"] = v
+    def setProductionCode(self, v): self.fields["code"] = v
+    def setCast(self, actors): self.cast = list(actors)
+
+
 class _ListItem:
     def __init__(self, label="", label2="", path="", offscreen=False):
         self.label = label
@@ -155,9 +216,17 @@ class _ListItem:
         self.properties = {}
         self.art = {}
         self.info = {}
+        self.cast = []
+        self._video_info_tag = _InfoTagVideo()
 
     def setInfo(self, type, infoLabels):
         self.info[type] = dict(infoLabels)
+
+    def setCast(self, cast):
+        self.cast = list(cast)
+
+    def getVideoInfoTag(self):
+        return self._video_info_tag
 
     def setArt(self, values):
         self.art.update(values)
@@ -284,6 +353,7 @@ def build_kodi_stubs(repo_root=None, base_tmp_dir=None, settings=None):
     xbmc.sleep = lambda ms: None
     xbmc.Monitor = _Monitor
     xbmc.Player = _Player
+    xbmc.Actor = _Actor
 
     # xbmcaddon
     xbmcaddon = types.ModuleType("xbmcaddon")

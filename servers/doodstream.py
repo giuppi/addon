@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 import re
 import time
-import js2py
 import requests
-from core import httptools, scrapertools
+from core import httptools, js_runtime, scrapertools
 from platformcode import logger, config
 
 count = 5
@@ -141,8 +140,7 @@ def get_video_url(page_url, premium=False, user="", password="", video_password=
         
         # Elabora il codice JavaScript
         js_code = re.sub(r"\s+\+\s+Date\.now\(\)", '', js_code)
-        js = js2py.eval_js(js_code)
-        makeplay = js() + str(int(time.time() * 1000))
+        makeplay = str(js_runtime.eval_js(js_code, call_args=(), timeout=5.0)) + str(int(time.time() * 1000))
         
         # Cerca l'URL base
         base_url = scrapertools.find_single_match(data, r"\$.get\('(/pass[^']+)'")

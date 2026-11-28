@@ -75,3 +75,18 @@ Qualsiasi modifica a `core/`, `platformcode/`, `channels/`, `servers/`, `special
   - `set_workers()` in `specials/search.py` e `specials/globalsearch.py` non restituisce mai `None` né valori illimitati: `MAX_SEARCH_WORKERS = 8`; se `thread_number` è assente o `<= 0` usa `min(8, (os.cpu_count() or 2) + 2)`, altrimenti `min(8, max(1, int(thread_number)))`.
   - Tutti i `ThreadPoolExecutor` in `platformcode/` usano `max_workers` esplicito e limitato (`<= 8`).
   - `specials/globalsearch.py`: `getActions()` non esegue busy-wait (usa `threading.Condition`), e `update_lock` è sempre acquisito con `with update_lock:` (nessun deadlock su `self.exit`).
+
+## 7. Contratto Runtime, Compatibilità Kodi 20–22 & HLS (Milestone 3)
+- **Wrapper `js2py` & `cloudscraper` (`core/js_runtime.py`)**:
+  - `eval_js(code, bindings=None, timeout=5.0, execute_only=False)`: lazy-import `lib.js2py` (solo se compatibile con il runtime Python corrente, chiamando `js2py.disable_pyimport()`), eseguito in thread daemon con timeout obbligatorio (`> 0`, default `5.0s`). Solleva `JSRuntimeError(code='E_JS_UNSUPPORTED' | 'E_NET_TIMEOUT' | 'E_JS_EVAL')` su runtime non compatibile, timeout o errore JS.
+  - `create_cloudscraper_session(interpreter=None, fallback_to_requests=True, **kwargs)`: lazy-import `lib.cloudscraper`, seleziona `'js2py'` solo se `is_js2py_available()` è `True`, altrimenti `'native'`; se `create_scraper()` fallisce e `fallback_to_requests=True`, restituisce una `requests.Session()` configurata invece di crashare.
+  - I server (`servers/doodstream.py`, `servers/streamtape.py`, `servers/mystream.py`, `servers/uptobox.py`, `servers/hdmario.py`, `servers/vidxgo.py`) non importano `js2py` o `cloudscraper` a top-level; `hdmario.py` usa `lib/jsunpack.py` pure-Python.
+  - Path hygiene: tutti gli entrypoint (`default.py`, `contextmenu.py`, `platformcode/contextmenu/*.py`) usano `sys.path.append(librerias)` per evitare shadowing della stdlib (`reprlib`, `collections`).
+- **Compatibilità Kodi 20–22 (`platformcode/`, `contextmenu.py`)**:
+  - `xbmcvfs.translatePath` / `xbmcvfs.validatePath` / `xbmcvfs.makeLegalFilename` (con fallback `getattr(xbmc, ...)` per Kodi < 19) invece di chiamare direttamente API `xbmc.*` rimosse su Kodi 20+.
+  - `platformtools.set_infolabels(listitem, item, player=False)` & cast: su Kodi >= 20 (`num_version >= 20` e `hasattr(listitem, 'getVideoInfoTag')`) popola `listitem.getVideoInfoTag()` (incluso `setCast([xbmc.Actor(...)])`); su Kodi < 20 mantiene fallback `listitem.setInfo("video", ...)` / `listitem.setCast(...)`.
+  - `config.get_platform(True)` gestisce versioni fino a Kodi 22+ senza `AttributeError`.
+- **Download HLS & Sanitizzazione Nomi File (`core/filetools.py`, `core/downloadtools.py`, `core/hlsdl.py`, `specials/downloads.py`)**:
+  - `filetools.sanitize_filename(name)` rimuove `/\:*?"<>|`, caratteri di controllo e sequenze `..`, garantendo un singolo nome file sicuro; `filetools.safe_join(base_dir, *parts)` verifica il confinamento dentro `base_dir` (`ValueError('E_PATH_INVALID: ...')` su path traversal).
+  - `core/downloadtools.py`: `limpia_nombre_caracteres_especiales()` e `limpia_nombre_sin_acentos()` completano l'intero loop prima di restituire la stringa.
+  - `core/hlsdl.py` e `specials/downloads.py`: download segmenti con `stream=True`, `timeout=(5, chunk_timeout)` e lettura a chunk con controllo cancellazione; supporto cancellazione pulita da UI (`is_canceled` / `DialogProgress` / `Monitor.abortRequested()`) sia per `ffmpeg` che per il downloader Python, restituendo stato `STATUS_CODES.canceled` senza lasciare dialog aperti.

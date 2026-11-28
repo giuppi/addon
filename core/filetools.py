@@ -50,6 +50,65 @@ else:
 fileIo = platformtools.xbmc.getCondVisibility('system.platform.linux') and platformtools.xbmc.getCondVisibility('system.platform.android')
 
 
+_WINDOWS_RESERVED_NAMES = frozenset({
+    "CON", "PRN", "AUX", "NUL",
+    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+})
+
+
+def sanitize_filename(name, replacement=""):
+    """Sanitize a single filename/folder component against traversal and illegal characters."""
+    import re
+    if not name:
+        return "download"
+    text = str(name)
+    # Remove control characters and path/illegal characters
+    text = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]', replacement, text)
+    # Collapse '..' sequences and normalize whitespace
+    while ".." in text:
+        text = text.replace("..", ".")
+    text = re.sub(r"\s+", " ", text).strip(" .")
+    if not text:
+        return "download"
+    stem = text.split(".", 1)[0].upper()
+    if stem in _WINDOWS_RESERVED_NAMES:
+        text = "_" + text
+    return text
+
+
+def safe_join(base_dir, *parts):
+    """Join relative path parts under base_dir, sanitizing segments and blocking traversal."""
+    import re
+    if not base_dir:
+        raise ValueError("E_PATH_INVALID: base_dir vuota")
+
+    clean_segments = []
+    for part in parts:
+        if part is None:
+            continue
+        raw = str(part).replace("\\", "/")
+        if raw.startswith("/") or re.match(r"^[A-Za-z]:", raw):
+            raise ValueError("E_PATH_INVALID: percorso assoluto non consentito (%s)" % part)
+        for seg in raw.split("/"):
+            if seg in ("", "."):
+                continue
+            if seg == "..":
+                raise ValueError("E_PATH_INVALID: path traversal rilevato (%s)" % part)
+            clean_segments.append(sanitize_filename(seg))
+
+    if not clean_segments:
+        raise ValueError("E_PATH_INVALID: nessun nome file valido")
+
+    joined = join(base_dir, *clean_segments)
+    if not scrapertools.find_single_match(base_dir, r"(^\w+:\/\/)"):
+        base_abs = os.path.abspath(base_dir)
+        joined_abs = os.path.abspath(joined)
+        if os.path.commonpath([base_abs, joined_abs]) != base_abs:
+            raise ValueError("E_PATH_INVALID: path fuori dalla directory consentita")
+    return joined
+
+
 def validate_path(path):
     """
     Eliminate illegal characters

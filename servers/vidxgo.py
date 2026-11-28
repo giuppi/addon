@@ -3,7 +3,6 @@
 
 import base64, json, os, re, ssl, tempfile, threading, time, traceback, uuid
 import urllib.parse
-import cloudscraper
 
 from platformcode import logger
 
@@ -183,7 +182,8 @@ def _tls_cache_save(cand):
 
 def _build_vidxgo_session(cand):
     _, ciphers, ver, curve = cand
-    s = cloudscraper.create_scraper()
+    from core import js_runtime
+    s = js_runtime.create_cloudscraper_session()
     ad = _make_tls_adapter(ciphers, ver, curve)
     if ad is not None:
         s.mount('https://', ad)

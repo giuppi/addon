@@ -6,8 +6,8 @@ import xbmc, xbmcaddon, sys, platform
 host = 'https://github.com'
 elementum_url = host + '/elgatito/plugin.video.elementum/releases'
 filename = filetools.join(config.get_data_path(),'elementum.zip')
-addon_path = xbmc.translatePath('special://home/addons/')
-setting_path = xbmc.translatePath('special://profile/addon_data/')
+addon_path = config.translate_path('special://home/addons/')
+setting_path = config.translate_path('special://profile/addon_data/')
 elementum_path = filetools.join(addon_path,'plugin.video.elementum')
 elementum_setting = filetools.join(setting_path,'plugin.video.elementum')
 elementum_setting_file = filetools.join(elementum_setting,'settings.xml')
@@ -98,7 +98,7 @@ def extract():
     support.info('Estraggo Elementum in:', elementum_path)
     try:
         with zipfile.ZipFile(filetools.file_open(filename, 'rb', vfs=False)) as zip_ref:
-            zip_ref.extractall(xbmc.translatePath(addon_path))
+            zip_ref.extractall(config.translate_path(addon_path))
 
     except Exception as e:
         support.info('Non sono riuscito ad estrarre il file zip')

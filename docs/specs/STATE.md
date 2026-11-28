@@ -1,8 +1,23 @@
 # STATE.md — Stato Sessione & Roadmap
 
-- **Ultimo aggiornamento**: 2026-11-28 (Milestone 2 — Zero Freeze UI & Background completata)
-- **Stato attuale**: Completate Milestone 1 e Milestone 2 (`service.py` non bloccante con `waitForAbort` e uscita immediata su `abortRequested()`, chiusura garantita `DialogProgress*` in `try...finally` / `platformtools.progress_dialog`, `set_workers()` & `ThreadPoolExecutor` limitati a `<= 8`, rimozione busy-wait e deadlock `update_lock` in `specials/globalsearch.py`).
-- **Blocco attesa**: Nessuno. Pronto per Milestone 3.
+- **Ultimo aggiornamento**: 2026-11-28 (Milestone 3 — Runtime & Dipendenze completata)
+- **Stato attuale**: Completate Milestone 1, Milestone 2 e Milestone 3: isolamento `js2py` e `lib/cloudscraper` in `core/js_runtime.py` (`disable_pyimport()`, timeout daemon, fallback `'native'` / `requests.Session()`), rimozione shadowing `sys.path.insert(0)` su tutti gli entrypoint, `lib/jsunpack.py` pure-Python su `hdmario`/`jsunpack_js2py`, aggiornamento API Kodi 20–22 (`config.translate_path`/`make_legal_filename`, `InfoTagVideo`/`xbmc.Actor` con fallback Kodi 19, Kodi 22 `piers`), hardening HLS (`core/hlsdl.py` & `specials/downloads.py` con chunk timeout, cancellazione UI pulita, `filetools.sanitize_filename`/`safe_join`, fix loop `core/downloadtools.py`).
+- **Blocco attesa**: Nessuno (nota: ambiente locale equipaggiato con Python 3.14.10; nessun interprete Python 3.11/3.12 installato localmente, quindi il test di importazione è stato verificato su Python 3.14.10 — matrice 3.11/3.12 da eseguire in CI).
+
+## File Modificati / Creati (Milestone 3)
+- `docs/specs/CONTRACTS.md`: aggiunta Sezione 7 (contratti `core/js_runtime.py`, Kodi 20–22 `InfoTagVideo`/`xbmcvfs`, HLS chunk timeout/cancel & `sanitize_filename`/`safe_join`).
+- `tests/stubs/kodi_stubs.py`, `tests/unit/test_milestone3_runtime_deps.py`: aggiunti `_Actor`, `_InfoTagVideo`, `getVideoInfoTag()`, `setCast()` sugli stub e 14 nuovi unit test Milestone 3.
+- `core/js_runtime.py`: wrapper fault-tolerant per `js2py` (`eval_js` con timeout, `disable_pyimport`, `E_JS_UNSUPPORTED` su Python >= 3.12) e `cloudscraper` (`create_cloudscraper_session` con fallback `'native'` e `requests.Session()`).
+- `core/httptools.py`, `servers/doodstream.py`, `servers/streamtape.py`, `servers/mystream.py`, `servers/uptobox.py`, `servers/hdmario.py`, `servers/vidxgo.py`, `lib/jsunpack_js2py.py`: rimossi import top-level `js2py`/`cloudscraper`, migrati a `core/js_runtime.py` e `lib/jsunpack.py` pure-Python.
+- `default.py`, `contextmenu.py`, `platformcode/contextmenu/search.py`, `platformcode/contextmenu/tvshow_options.py`: sostituito `sys.path.insert(0, librerias)` con `sys.path.append(librerias)`, chiusura file `with open(...)` in `contextmenu.py` e query SQLite parametrizzate in `tvshow_options.py`.
+- `platformcode/config.py`, `platformcode/platformtools.py`, `platformcode/backup.py`, `platformcode/download_and_play.py`, `platformcode/elementum_download.py`, `platformcode/envtal.py`, `platformcode/keymaptools.py`, `platformcode/updater.py`, `platformcode/xbmc_videolibrary.py`: aggiunti `translate_path()`/`make_legal_filename()` (`xbmcvfs` con fallback `xbmc`), supporto Kodi 22 (`piers`), `InfoTagVideo` + `xbmc.Actor` su Kodi >= 20 con fallback Kodi 19, SQLite parametrizzato in `set_view_mode()`.
+- `core/filetools.py`, `core/downloadtools.py`, `core/hlsdl.py`, `specials/downloads.py`: aggiunti `sanitize_filename()` e `safe_join()`, fix `return s` fuori loop in `downloadtools.py`, lettura chunk streaming con `timeout=(5, chunk_timeout)`, cancellazione pulita UI (`was_canceled()`, `STATUS_CODES.canceled`) per `ffmpeg` e downloader Python.
+
+## Risultati Verifica (Milestone 3)
+- `python -m pytest tests/unit -v`: **37 passed** in 1.18s su Python 3.14.10 (9 Milestone 1 + 14 Milestone 2 + 14 Milestone 3).
+- `python -m ruff check --select E9,F,E722,B core/js_runtime.py core/hlsdl.py lib/jsunpack_js2py.py tests/stubs/ tests/unit/`: **All checks passed!**.
+- `python -m ruff check --select E9,F821 ...` sui file toccati: **0 errori** su tutti i file nuovi/modificati eccetto 2 preesistenti `F821 Undefined name 'os'` in `core/downloadtools.py:211,442`.
+- `python -m py_compile ...` su tutti i 25 file modificati/creati: **OK (exit 0)**.
 
 ## File Modificati / Creati (Milestone 2)
 - `docs/specs/CONTRACTS.md`: congelati contratti Milestone 2 (lifecycle `service.py`/`Monitor`, `DialogProgress*` `try...finally`, cap worker `<= 8`, lock/condition `globalsearch`).

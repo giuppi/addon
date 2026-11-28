@@ -417,10 +417,9 @@ def downloadpage(url, **opt):
     domain = parse.netloc
 
     if opt.get('cloudscraper'):
-        from lib import cloudscraper
-        from core import resolverdns
+        from core import js_runtime, resolverdns
         resolverdns.install_dns_override()
-        session = cloudscraper.create_scraper()
+        session = js_runtime.create_cloudscraper_session()
     else:
         from lib import requests
         session = requests.session()

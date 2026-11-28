@@ -212,7 +212,7 @@ class DownloadThread(threading.Thread):
 
         # Ensures that the file can be created
         logger.info("filename= " + self.file_name)
-        self.file_name = xbmc.makeLegalFilename(self.file_name)
+        self.file_name = config.make_legal_filename(self.file_name)
         logger.info("filename= " + self.file_name)
         logger.info("url= " + self.url)
 
