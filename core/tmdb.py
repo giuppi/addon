@@ -63,6 +63,15 @@ _RE_BRACKETS = re.compile(r'\[[^\]]+\]')
 _RE_NEWLINES = re.compile(r"\n|\r|\t")
 
 otmdb_global = None
+_otmdb_tls = threading.local()
+
+
+def _get_otmdb_global():
+    return getattr(_otmdb_tls, 'otmdb', None)
+
+
+def _set_otmdb_global(val):
+    _otmdb_tls.otmdb = val
 
 """
 Set di funzioni relative agli infoLabels (vedi documentazione originale):
@@ -215,11 +224,10 @@ def set_infoLabels(source, seekTmdb=True, search_language=def_lang, forced=False
 
 # Executor condiviso: evita creazione/distruzione del pool a ogni chiamata
 try:
-    _TMDB_THREADS = int(config.get_setting("tmdb_threads", default=10) or 10)
+    _TMDB_THREADS = int(config.get_setting("tmdb_threads", default=8) or 8)
 except Exception:
-    _TMDB_THREADS = 10
-if _TMDB_THREADS < 1:
-    _TMDB_THREADS = 10
+    _TMDB_THREADS = 8
+_TMDB_THREADS = min(8, max(1, _TMDB_THREADS))
 _EXECUTOR = futures.ThreadPoolExecutor(max_workers=_TMDB_THREADS)
 
 
@@ -248,7 +256,6 @@ def set_infoLabels_itemlist(itemlist, seekTmdb=False, search_language=def_lang, 
 
 def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
     """Ottiene e imposta item.infoLabels per un singolo film/serie/stagione/episodio."""
-    global otmdb_global
 
     def read_data(otmdb_aux):
         infoLabels = otmdb_aux.get_infoLabels(item.infoLabels)
@@ -261,7 +268,7 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
             item.fanart = item.infoLabels['fanart']
 
     if seekTmdb:
-        def search(otmdb_global, search_type):
+        def search(otmdb_local, search_type):
             if item.infoLabels.get('season'):
                 try:
                     seasonNumber = int(item.infoLabels['season'])
@@ -269,17 +276,18 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
                     logger.debug("The season number is not valid.")
                     return -1 * len(item.infoLabels)
 
-                if not otmdb_global \
-                        or (item.infoLabels['tmdb_id'] and str(otmdb_global.result.get("id")) != item.infoLabels['tmdb_id']) \
-                        or (otmdb_global.searched_text and otmdb_global.searched_text != item.infoLabels['tvshowtitle']):
+                if not otmdb_local \
+                        or (item.infoLabels['tmdb_id'] and str(otmdb_local.result.get("id")) != item.infoLabels['tmdb_id']) \
+                        or (otmdb_local.searched_text and otmdb_local.searched_text != item.infoLabels['tvshowtitle']):
                     if item.infoLabels['tmdb_id']:
-                        otmdb_global = Tmdb(id_Tmdb=item.infoLabels['tmdb_id'], search_type=search_type,
+                        otmdb_local = Tmdb(id_Tmdb=item.infoLabels['tmdb_id'], search_type=search_type,
                                             search_language=search_language)
                     else:
-                        otmdb_global = Tmdb(searched_text=scrapertools.unescape(item.infoLabels['tvshowtitle']),
+                        otmdb_local = Tmdb(searched_text=scrapertools.unescape(item.infoLabels['tvshowtitle']),
                                             search_type=search_type, search_language=search_language,
                                             year=item.infoLabels['year'])
-                    read_data(otmdb_global)
+                    _set_otmdb_global(otmdb_local)
+                    read_data(otmdb_local)
 
                 if item.infoLabels['episode']:
                     try:
@@ -290,10 +298,10 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
 
                     # stagione + episodio validi: cerca i dati dell'episodio
                     item.infoLabels['mediatype'] = 'episode'
-                    episode = otmdb_global.get_episode(seasonNumber, ep)
+                    episode = otmdb_local.get_episode(seasonNumber, ep)
 
                     if episode:
-                        read_data(otmdb_global)
+                        read_data(otmdb_local)
                         item.infoLabels['mediatype'] = 'episode'
                         if episode.get('episode_title'):
                             item.infoLabels['title'] = episode['episode_title']
@@ -321,12 +329,12 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
                 else:
                     # stagione valida senza episodio: cerca i dati della stagione
                     item.infoLabels['mediatype'] = 'season'
-                    season = otmdb_global.get_season(seasonNumber)
+                    season = otmdb_local.get_season(seasonNumber)
                     if not isinstance(season, dict):
                         season = _to_dict(season)
 
                     if season:
-                        read_data(otmdb_global)
+                        read_data(otmdb_local)
                         item.infoLabels['title'] = season.get("name", '')
                         item.infoLabels['plot'] = season.get("overview", '')
 
@@ -422,11 +430,11 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
         else:
             search_type = 'tv'
 
-        ret = search(otmdb_global, search_type)
+        ret = search(_get_otmdb_global(), search_type)
         if not ret:  # ritenta con il titolo unificato
             backup = [item.fulltitle, item.infoLabels['tvshowtitle'], item.infoLabels['title']]
             if unify():
-                ret = search(otmdb_global, search_type)
+                ret = search(_get_otmdb_global(), search_type)
             if not ret:
                 item.fulltitle, item.infoLabels['tvshowtitle'], item.infoLabels['title'] = backup
         return ret
@@ -435,7 +443,6 @@ def set_infoLabels_item(item, seekTmdb=True, search_language=def_lang):
 
 
 def find_and_set_infoLabels(item):
-    global otmdb_global
     tmdb_result = None
 
     if item.contentType == "movie":
@@ -454,18 +461,21 @@ def find_and_set_infoLabels(item):
         item.infoLabels['year'] = year[1:-1]
 
     # FIX: l'originale Crashava se tmdb_id fosse numerico (int non ha [0])
+    cur_otmdb = _get_otmdb_global()
     tmdb_id_str = str(item.infoLabels.get("tmdb_id", "") or "")
     if not tmdb_id_str or not tmdb_id_str[0:1].isdigit():
         if item.infoLabels.get("imdb_id"):
-            otmdb_global = Tmdb(external_id=item.infoLabels.get("imdb_id"), external_source="imdb_id",
-                                search_type=search_type)
+            cur_otmdb = Tmdb(external_id=item.infoLabels.get("imdb_id"), external_source="imdb_id",
+                             search_type=search_type)
         else:
-            otmdb_global = Tmdb(searched_text=scrapertools.unescape(title), search_type=search_type,
-                                year=item.infoLabels['year'])
-    elif not otmdb_global or str(otmdb_global.result.get("id")) != tmdb_id_str:
-        otmdb_global = Tmdb(id_Tmdb=tmdb_id_str, search_type=search_type, search_language=def_lang)
+            cur_otmdb = Tmdb(searched_text=scrapertools.unescape(title), search_type=search_type,
+                             year=item.infoLabels['year'])
+        _set_otmdb_global(cur_otmdb)
+    elif not cur_otmdb or str(cur_otmdb.result.get("id")) != tmdb_id_str:
+        cur_otmdb = Tmdb(id_Tmdb=tmdb_id_str, search_type=search_type, search_language=def_lang)
+        _set_otmdb_global(cur_otmdb)
 
-    results = otmdb_global.get_list_results()
+    results = cur_otmdb.get_list_results()
     if len(results) > 1:
         # seleziona il tmdb_id richiesto in prima posizione
         if item.infoLabels['selected_tmdb_id']:

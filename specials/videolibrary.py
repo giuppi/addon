@@ -53,7 +53,7 @@ def list_movies(item, silent=False):
     # from core.support import dbg;dbg()
     # for movie_path in movies_path:
     #     get_results(movie_path, root, 'movie', local)
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(movies_path)))) as executor:
         itlist = [executor.submit(get_results, movie_path, root, 'movie', local) for movie_path in movies_path]
         for res in futures.as_completed(itlist):
             item_movie, value = res.result()
@@ -72,8 +72,9 @@ def list_tvshows(item):
 
     root = videolibrarytools.TVSHOWS_PATH
     start = time()
-    with futures.ThreadPoolExecutor() as executor:
-        itlist = [executor.submit(get_results, filetools.join(root, folder, "tvshow.nfo"), root, 'tvshow') for folder in filetools.listdir(root)]
+    tvshow_folders = filetools.listdir(root)
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(tvshow_folders)))) as executor:
+        itlist = [executor.submit(get_results, filetools.join(root, folder, "tvshow.nfo"), root, 'tvshow') for folder in tvshow_folders]
         for res in futures.as_completed(itlist):
             item_tvshow, value = res.result()
             # verify the existence of the channels
@@ -425,7 +426,7 @@ def findvideos(item):
     ch_results = []
     list_servers = []
 
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(list_canales)))) as executor:
         for nom_canal, json_path in list(list_canales.items()):
             if filtro_canal and filtro_canal != nom_canal.capitalize():
                 continue

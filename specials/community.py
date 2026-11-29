@@ -613,7 +613,7 @@ def submenu(item, json, key, itemlist=[], filter_list=[]):
         if Pagination and i >= pag * Pagination: break
         filters.append(filter)
 
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(filters)))) as executor:
         List = [executor.submit(filter_thread, filter, key, item, description) for filter in filters]
         for res in futures.as_completed(List):
             if res.result():

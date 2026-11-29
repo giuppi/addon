@@ -348,7 +348,7 @@ class Item(object):
 
         Use: url = item.tourl()
         """
-        dump = json.dump(self.__dict__).encode("utf8")
+        dump = json.dump(self.__dict__, separators=(",", ":"), skipkeys=True, ensure_ascii=True).encode("utf8")
         # if empty dict
         if not dump:
             # set a str to avoid b64encode fails

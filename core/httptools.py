@@ -12,8 +12,9 @@ except ImportError:
     import urllib, urlparse, cookielib
 
 from collections import deque
+from contextlib import contextmanager
 import os, time, json
-from threading import Lock, get_ident
+from threading import Lock, get_ident, local
 from core.jsontools import to_utf8
 from platformcode import config, logger
 from core import scrapertools
@@ -75,8 +76,32 @@ def _clamp_timeout_seconds(value, default=_DEFAULT_TIMEOUT_SECONDS):
     return int(val) if val.is_integer() else val
 
 
+_thread_timeout = local()
+
+
+@contextmanager
+def scoped_timeout(timeout):
+    """Apply a thread-local default timeout override without mutating global settings."""
+    prev = getattr(_thread_timeout, 'value', None)
+    _thread_timeout.value = timeout
+    try:
+        yield
+    finally:
+        if prev is None:
+            try:
+                delattr(_thread_timeout, 'value')
+            except AttributeError:
+                pass
+        else:
+            _thread_timeout.value = prev
+
+
 def _normalize_timeout(timeout):
-    base_default = _clamp_timeout_seconds(HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT, _DEFAULT_TIMEOUT_SECONDS)
+    thread_override = getattr(_thread_timeout, 'value', None)
+    base_default = _clamp_timeout_seconds(
+        thread_override if thread_override is not None else HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT,
+        _DEFAULT_TIMEOUT_SECONDS,
+    )
     if isinstance(timeout, (tuple, list)) and len(timeout) == 2:
         connect = _clamp_timeout_seconds(timeout[0], min(base_default, _DEFAULT_CONNECT_CAP_SECONDS))
         read = _clamp_timeout_seconds(timeout[1], base_default)

@@ -117,9 +117,10 @@ def hdpass_get_servers(item):
     #     res_url = scrapertools.decodeHtmlentities(res_url)
     #     itemlist.extend(get_hosts(res_url, res_video))
     #
-    with futures.ThreadPoolExecutor() as executor:
+    res_matches = scrapertools.find_multiple_matches(res, patron_option)
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(res_matches)))) as executor:
         thL = []
-        for res_url, res_video in scrapertools.find_multiple_matches(res, patron_option):
+        for res_url, res_video in res_matches:
             res_url = scrapertools.decodeHtmlentities(res_url)
             thL.append(executor.submit(get_hosts, res_url, res_video))
         for res in futures.as_completed(thL):
@@ -1348,8 +1349,9 @@ def server(item, data='', itemlist=[], headers='', CheckLinks=True, Download=Tru
     #     if it and not config.get_setting("black_list", server=it.server.lower()):
     #         verifiedItemlist.append(it)
 
-    with futures.ThreadPoolExecutor() as executor:
-        thL = [executor.submit(getItem, n, videoitem) for n,videoitem in enumerate(itemlist) if videoitem.url or videoitem.video_urls]
+    valid_items = [videoitem for videoitem in itemlist if videoitem.url or videoitem.video_urls]
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(valid_items)))) as executor:
+        thL = [executor.submit(getItem, n, videoitem) for n, videoitem in enumerate(valid_items)]
         for it in futures.as_completed(thL):
             if it.result() and not config.get_setting("black_list", server=it.result().server.lower()):
                 verifiedItemlist.append(it.result())
@@ -1525,7 +1527,7 @@ def thumb(item_itemlist_string=None, genre=False, live=False):
             if filetools.exists(thumb):
                 item.thumbnail = thumb
         if type(item_itemlist_string) == list:
-            with futures.ThreadPoolExecutor() as executor: [executor.submit(liveThumb, it) for it in item_itemlist_string]
+            with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(item_itemlist_string)))) as executor: [executor.submit(liveThumb, it) for it in item_itemlist_string]
         else:
             item_itemlist_string.thumbnail = liveThumb(item_itemlist_string)
         return item_itemlist_string
@@ -1642,9 +1644,9 @@ def vttToSrt(data):
     # Code adapted by VTT_TO_SRT.PY (c) Jansen A. Simanullang
     ret = ''
 
-    data = re.sub(r'(\d\d:\d\d:\d\d).(\d\d\d) --> (\d\d:\d\d:\d\d).(\d\d\d)(?:[ \-\w]+:[\w\%\d:]+)*\n', r'\1,\2 --> \3,\4\n', data)
-    data = re.sub(r'(\d\d:\d\d).(\d\d\d) --> (\d\d:\d\d).(\d\d\d)(?:[ \-\w]+:[\w\%\d:]+)*\n', r'00:\1,\2 --> 00:\3,\4\n', data)
-    data = re.sub(r'(\d\d).(\d\d\d) --> (\d\d).(\d\d\d)(?:[ \-\w]+:[\w\%\d:]+)*\n', r'00:00:\1,\2 --> 00:00:\3,\4\n', data)
+    data = re.sub(r'(\d\d:\d\d:\d\d).(\d\d\d) --> (\d\d:\d\d:\d\d).(\d\d\d)[^\n]*\n', r'\1,\2 --> \3,\4\n', data)
+    data = re.sub(r'(\d\d:\d\d).(\d\d\d) --> (\d\d:\d\d).(\d\d\d)[^\n]*\n', r'00:\1,\2 --> 00:\3,\4\n', data)
+    data = re.sub(r'(\d\d).(\d\d\d) --> (\d\d).(\d\d\d)[^\n]*\n', r'00:00:\1,\2 --> 00:00:\3,\4\n', data)
     data = re.sub(r'WEBVTT\n', '', data)
     data = re.sub(r'Kind:[ \-\w]+\n', '', data)
     data = re.sub(r'Language:[ \-\w]+\n', '', data)

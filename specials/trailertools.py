@@ -134,7 +134,7 @@ def multi_search(item, itemlist, tipo):
     dialog = platformtools.dialog_progress('Trailer', config.get_localized_string(70115))
     perc = 0
     canceled = False
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=3) as executor:
         ris.append(executor.submit(tmdb_trailers, item, dialog, tipo))
         ris.append(executor.submit(mymovies_search, item))
         ris.append(executor.submit(youtube_search, item))
@@ -238,7 +238,7 @@ def mymovies_search(item):
         return []
 
     itemlist = []
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(js)))) as executor:
         ris = [executor.submit(search_links_mymovies, item.clone(title=it['titolo'], title2='MYmovies', thumbnail=it['immagine'].replace('\\', ''), url=it['url'].replace('\\', ''))) for it in js]
         for r in futures.as_completed(ris):
             if r.result():

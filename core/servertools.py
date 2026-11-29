@@ -774,7 +774,7 @@ def check_list_links(itemlist, numero='', timeout=3):
         from concurrent import futures
     else:
         from concurrent_py2 import futures
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(itemlist)))) as executor:
         checked = []
         for it in itemlist:
             if numero > 0 and it.server != '' and it.url != '':
@@ -812,24 +812,20 @@ def check_video_link(item, timeout=3):
         return item, NK
 
     if hasattr(server_module, 'test_video_exists'):
-        ant_timeout = httptools.HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT
-        httptools.HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT = timeout  # Limit download time
-
-        try:
-            video_exists, message = server_module.test_video_exists(page_url=url)
-            if not video_exists:
-                logger.error("[check_video_link] Does not exist! %s %s %s" % (message, server, url))
-                resultado = KO
-            else:
-                logger.debug("[check_video_link] check ok %s %s" % (server, url))
-                resultado = OK
-        except:
-            logger.error("[check_video_link] Can't check now! %s %s" % (server, url))
-            resultado = NK
-
-        finally:
-            httptools.HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT = ant_timeout  # Restore download time
-            return item, resultado
+        resultado = NK
+        with httptools.scoped_timeout(timeout):
+            try:
+                video_exists, message = server_module.test_video_exists(page_url=url)
+                if not video_exists:
+                    logger.error("[check_video_link] Does not exist! %s %s %s" % (message, server, url))
+                    resultado = KO
+                else:
+                    logger.debug("[check_video_link] check ok %s %s" % (server, url))
+                    resultado = OK
+            except Exception:
+                logger.error("[check_video_link] Can't check now! %s %s" % (server, url))
+                resultado = NK
+        return item, resultado
 
     logger.debug("[check_video_link] There is no test_video_exists for server:", server)
     return item, NK
