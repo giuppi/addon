@@ -24,92 +24,111 @@ def mark_auto_as_watched(item):
     def mark_as_watched_subThread(item):
         logger.debug()
         monitor = xbmc.Monitor()
-        actual_time = 0
-        total_time = 0
+        try:
+            actual_time = 0
+            total_time = 0
 
-        time_limit = time.time() + 10
-        while not platformtools.is_playing() and time.time() < time_limit:
-            if monitor.waitForAbort(1):
-                db.close()
-                return
+            time_limit = time.time() + 10
+            while not platformtools.is_playing() and time.time() < time_limit:
+                if monitor.waitForAbort(1):
+                    return
 
-        marked = False
-        sync = False
-        next_episode = None
-        mark_time = 0
+            marked = False
+            sync = False
+            next_episode = None
+            mark_time = 0
 
-        percentage = float(config.get_setting("watched_setting")) / 100
-        time_from_end = config.get_setting('next_ep_seconds')
-
-        if item.contentType != 'movie' and 0 < config.get_setting('next_ep') < 3:
-            next_dialogs = ['NextDialog.xml', 'NextDialogExtended.xml', 'NextDialogCompact.xml']
-            next_ep_type = config.get_setting('next_ep_type')
-            ND = next_dialogs[next_ep_type]
             try:
-                next_episode = next_ep(item)
-            except:
-                next_episode = False
-            logger.debug(next_episode)
+                percentage = float(config.get_setting("watched_setting") or 80) / 100
+            except (TypeError, ValueError):
+                percentage = 0.8
+            try:
+                time_from_end = int(config.get_setting('next_ep_seconds') or 0)
+            except (TypeError, ValueError):
+                time_from_end = 0
+            try:
+                next_ep_setting = int(config.get_setting('next_ep') or 0)
+            except (TypeError, ValueError):
+                next_ep_setting = 0
 
-        while not monitor.abortRequested():
-            if not platformtools.is_playing(): break
-            try: actual_time = xbmc.Player().getTime()
-            except: pass
-            try: total_time = xbmc.Player().getTotalTime()
-            except: pass
+            if item.contentType != 'movie' and 0 < next_ep_setting < 3:
+                next_dialogs = ['NextDialog.xml', 'NextDialogExtended.xml', 'NextDialogCompact.xml']
+                try:
+                    next_ep_type = int(config.get_setting('next_ep_type') or 0)
+                except (TypeError, ValueError):
+                    next_ep_type = 0
+                if not (0 <= next_ep_type < len(next_dialogs)):
+                    next_ep_type = 0
+                ND = next_dialogs[next_ep_type]
+                try:
+                    next_episode = next_ep(item)
+                except Exception:
+                    next_episode = False
+                logger.debug(next_episode)
 
-            mark_time = total_time * percentage
-            difference = total_time - actual_time
+            while not monitor.abortRequested():
+                if not platformtools.is_playing(): break
+                try: actual_time = xbmc.Player().getTime()
+                except Exception: pass
+                try: total_time = xbmc.Player().getTotalTime()
+                except Exception: pass
 
-            # Mark as Watched
-            if mark_time and total_time > actual_time > mark_time and not marked:
-                logger.info("Marked as Watched")
-                item.playcount = 1
-                marked = True
-                item.played_time = 0
-                platformtools.set_played_time(item)
-                if item.options['strm'] : sync = True
-                from specials import videolibrary
-                videolibrary.mark_content_as_watched2(item)
-                if not next_episode:
+                mark_time = total_time * percentage
+                difference = total_time - actual_time
+
+                # Mark as Watched
+                if mark_time and total_time > actual_time > mark_time and not marked:
+                    logger.info("Marked as Watched")
+                    item.playcount = 1
+                    marked = True
+                    item.played_time = 0
+                    platformtools.set_played_time(item)
+                    if getattr(item, 'options', None) and item.options.get('strm'): sync = True
+                    from specials import videolibrary
+                    videolibrary.mark_content_as_watched2(item)
+                    if not next_episode:
+                        break
+
+                # check for next Episode
+                if next_episode and sync and time_from_end >= difference:
+                    nextdialog = NextDialog(
+                        ND,
+                        config.get_runtime_path(),
+                        info_path=getattr(next_episode, 'nfo_path', None),
+                    )
+                    try:
+                        while platformtools.is_playing() and not nextdialog.is_exit():
+                            if monitor.waitForAbort(0.1):
+                                break
+                        if nextdialog.continuewatching:
+                            next_episode.next_ep = True
+                            xbmc.Player().stop()
+                    finally:
+                        nextdialog.close()
                     break
 
-            # check for next Episode
-            if next_episode and sync and time_from_end >= difference:
-                nextdialog = NextDialog(ND, config.get_runtime_path())
-                try:
-                    while platformtools.is_playing() and not nextdialog.is_exit():
-                        if monitor.waitForAbort(0.1):
-                            break
-                    if nextdialog.continuewatching:
-                        next_episode.next_ep = True
-                        xbmc.Player().stop()
-                finally:
-                    nextdialog.close()
-                break
+                if monitor.waitForAbort(1):
+                    break
 
-            if monitor.waitForAbort(1):
-                break
+            # Silent sync with Trakt
+            if sync and config.get_setting("trakt_sync"): sync_trakt_kodi()
 
+            while platformtools.is_playing():
+                if monitor.waitForAbort(0.3):
+                    break
 
-        # Silent sync with Trakt
-        if sync and config.get_setting("trakt_sync"): sync_trakt_kodi()
+            if (marked and total_time < 20) or not marked:
+                platformtools.set_played_time(item.clone(played_time=actual_time))
+                if itemlist and not monitor.abortRequested():
+                    item.disableAutoplay = True
+                    platformtools.serverWindow(item, itemlist)
 
-        while platformtools.is_playing():
-            if monitor.waitForAbort(0.3):
-                break
-
-        if (marked and total_time < 20) or not marked:
-            platformtools.set_played_time(item.clone(played_time=actual_time))
-            item.disableAutoplay=True
-            platformtools.serverWindow(item, itemlist)
-
-        if next_episode and next_episode.next_ep and config.get_setting('next_ep') < 3:
-            from platformcode.launcher import run
-            if not monitor.waitForAbort(1):
-                run(next_episode)
-
-        db.close()
+            if next_episode and next_episode.next_ep and next_ep_setting < 3:
+                from platformcode.launcher import run
+                if not monitor.waitForAbort(1):
+                    run(next_episode)
+        finally:
+            db.close()
 
     # If it is configured to mark as seen
     from core import db
@@ -117,7 +136,7 @@ def mark_auto_as_watched(item):
         itemlist = db['player'].get('itemlist', [])
         db['player']['itemlist'] = []
         db.close()
-        threading.Thread(target=mark_as_watched_subThread, args=[item]).start()
+        threading.Thread(target=mark_as_watched_subThread, args=[item], daemon=True).start()
         logger.debug('EXIT MONITOR')
 
 def sync_trakt_addon(path_folder):
@@ -1277,6 +1296,7 @@ def next_ep(item):
 
         global INFO
         INFO = filetools.join(path, next_file + '.nfo')
+        item.nfo_path = INFO
     else:
         item=None
 
@@ -1293,10 +1313,13 @@ class NextDialog(xbmcgui.WindowXMLDialog):
         self.progress_control = None
 
         # set info
-        f = filetools.file_open(INFO, 'r')
-        full_info = f.read().split('\n')
+        info_path = kwargs.get('info_path') or INFO
+        f = filetools.file_open(info_path, 'r')
+        try:
+            full_info = f.read().split('\n')
+        finally:
+            f.close()
         full_info = full_info[1:]
-        f.close()
         full_info = "".join(full_info)
         info = jsontools.load(full_info)
         info = info["infoLabels"]

@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 
+import time
 from core import filetools, jsontools
 from core.item import Item
 from platformcode import config, logger, platformtools
-from time import sleep
 
 __channel__ = "autoplay"
 
@@ -68,7 +68,6 @@ def start(itemlist, item):
                 platformtools.stop_video()
 
             for autoplay_elem in autoplay_list:
-                play_item = Item
                 channel_id = autoplay_elem.channel
                 if autoplay_elem.channel == 'videolibrary':
                     channel_id = autoplay_elem.contentChannel
@@ -88,34 +87,42 @@ def start(itemlist, item):
                     platformtools.dialog_notification('AutoPlay', '{}{}{}'.format(name, lang, quality), sound=False)
 
                     # Try to play the links If the channel has its own play method, use it
-                    try: channel = __import__('channels.%s' % channel_id, None, None, ["channels.%s" % channel_id])
-                    except: channel = __import__('specials.%s' % channel_id, None, None, ["specials.%s" % channel_id])
+                    try:
+                        channel = __import__('channels.%s' % channel_id, None, None, ["channels.%s" % channel_id])
+                    except Exception:
+                        channel = __import__('specials.%s' % channel_id, None, None, ["specials.%s" % channel_id])
                     if hasattr(channel, 'play'):
-                        resolved_item = getattr(channel, 'play')(videoitem)
+                        resolved_item = channel.play(videoitem)
                         if len(resolved_item) > 0:
                             if isinstance(resolved_item[0], list): videoitem.video_urls = resolved_item
                             else: videoitem = resolved_item[0]
 
-                    play_item.autoplay = True
                     # If not directly reproduce and mark as seen
                     # Check if the item comes from the video library
                     try:
                         if base_item.contentChannel == 'videolibrary' or base_item.nfo:
                             # Fill the video with the data of the main item and play
                             play_item = base_item.clone(**videoitem.__dict__)
+                            play_item.autoplay = True
                             platformtools.play_video(play_item, autoplay=True)
                         else:
                             videoitem.window = base_item.window
+                            videoitem.autoplay = True
                             # If it doesn't come from the video library, just play
                             platformtools.play_video(videoitem, autoplay=True)
-                    except:
+                    except Exception:
                         pass
-                    # sleep(3)
+
                     try:
+                        monitor = xbmc.Monitor()
+                        deadline = time.monotonic() + 5.0
+                        while not platformtools.is_playing() and time.monotonic() < deadline:
+                            if monitor.waitForAbort(0.25):
+                                break
                         if platformtools.is_playing():
                             PLAYED = True
                             break
-                    except:
+                    except Exception:
                         logger.debug(str(len(autoplay_list)))
 
                     # If we have come this far, it is because it could not be reproduced

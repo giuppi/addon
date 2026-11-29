@@ -263,134 +263,159 @@ def resolve_video_urls_for_playing(server, url, video_password="", muestra_dialo
         else:
             server_parameters = {}
 
-        if server_parameters:
-            # Show a progress dialog
-            if muestra_dialogo:
-                progreso = (platformtools.dialog_progress_bg if background_dialog else platformtools.dialog_progress)(config.get_localized_string(20000), config.get_localized_string(70180) % translate_server_name(server_parameters["name"]))
-
-            # Count the available options, to calculate the percentage
-
-            orden = [
-                ["free"] + [server] + [premium for premium in server_parameters["premium"] if not premium == server],
-                [server] + [premium for premium in server_parameters["premium"] if not premium == server] + ["free"],
-                [premium for premium in server_parameters["premium"] if not premium == server] + [server] + ["free"]
-            ]
-
-            if server_parameters["free"] == True:
-                opciones.append("free")
-            opciones.extend(
-                [premium for premium in server_parameters["premium"] if config.get_setting("premium", server=premium)])
-
-            priority = int(config.get_setting("resolve_priority"))
-            opciones = sorted(opciones, key=lambda x: orden[priority].index(x))
-
-            logger.info("Available options: %s | %s" % (len(opciones), opciones))
-        else:
-            logger.error("There is no connector for the server %s" % server)
-            error_messages.append(config.get_localized_string(60004) % server)
-            muestra_dialogo = False
-
-        # Import the server
+        progreso = None
         try:
-            server_module = __import__('servers.%s' % server, None, None, ["servers.%s" % server])
-            logger.info("Imported server: %s" % server_module)
-        except:
-            server_module = None
-            if muestra_dialogo:
-                progreso.close()
-            logger.error("Could not import server: %s" % server)
-            import traceback
-            logger.error(traceback.format_exc())
+            if server_parameters:
+                # Show a progress dialog
+                if muestra_dialogo:
+                    progreso = (platformtools.dialog_progress_bg if background_dialog else platformtools.dialog_progress)(
+                        config.get_localized_string(20000),
+                        config.get_localized_string(70180) % translate_server_name(server_parameters["name"]),
+                    )
 
-        # If it has a function to see if the video exists, check it now
-        if hasattr(server_module, 'test_video_exists'):
-            logger.info("Invoking a %s.test_video_exists" % server)
+                # Count the available options, to calculate the percentage
+                orden = [
+                    ["free"] + [server] + [premium for premium in server_parameters["premium"] if not premium == server],
+                    [server] + [premium for premium in server_parameters["premium"] if not premium == server] + ["free"],
+                    [premium for premium in server_parameters["premium"] if not premium == server] + [server] + ["free"]
+                ]
+
+                if server_parameters["free"] == True:
+                    opciones.append("free")
+                opciones.extend(
+                    [premium for premium in server_parameters["premium"] if config.get_setting("premium", server=premium)])
+
+                try:
+                    priority = int(config.get_setting("resolve_priority") or 0)
+                except (TypeError, ValueError):
+                    priority = 0
+                if not (0 <= priority < len(orden)):
+                    priority = 0
+                opciones = sorted(opciones, key=lambda x: orden[priority].index(x))
+
+                logger.info("Available options: %s | %s" % (len(opciones), opciones))
+            else:
+                logger.error("There is no connector for the server %s" % server)
+                error_messages.append(config.get_localized_string(60004) % server)
+                muestra_dialogo = False
+
+            # Import the server
             try:
-                video_exists, message = server_module.test_video_exists(page_url=url)
-
-                if video_exists == False:
-                    error_messages.append(message)
-                    logger.info("test_video_exists says video doesn't exist")
-                    if muestra_dialogo:
-                        progreso.close()
-                elif video_exists == True:
-                    logger.info("test_video_exists says the video DOES exist")
-                else:
-                    error_messages.append(message)
-            except:
-                logger.error("Could not verify if the video exists")
+                server_module = __import__('servers.%s' % server, None, None, ["servers.%s" % server])
+                logger.info("Imported server: %s" % server_module)
+            except Exception:
+                server_module = None
+                video_exists = False
+                if not error_messages:
+                    error_messages.append(config.get_localized_string(60004) % server)
+                logger.error("Could not import server: %s" % server)
                 import traceback
                 logger.error(traceback.format_exc())
 
-        # If the video exists and the free mode is available, we get the url
-        if video_exists == True:
-            for opcion in opciones:
-                # Own free and premium option uses the same server
-                if opcion == "free" or opcion == server:
-                    serverid = server_module
-                    server_name = translate_server_name(server_parameters["name"])
+            # If it has a function to see if the video exists, check it now
+            if server_module is not None and hasattr(server_module, 'test_video_exists'):
+                logger.info("Invoking a %s.test_video_exists" % server)
+                try:
+                    video_exists, message = server_module.test_video_exists(page_url=url)
 
-                # Rest of premium options use a debrider
-                else:
-                    serverid = __import__('servers.debriders.%s' % opcion, None, None,
-                                          ["servers.debriders.%s" % opcion])
-                    server_name = get_server_parameters(opcion)["name"]
+                    if video_exists == False:
+                        error_messages.append(message)
+                        logger.info("test_video_exists says video doesn't exist")
+                    elif video_exists == True:
+                        logger.info("test_video_exists says the video DOES exist")
+                    else:
+                        error_messages.append(message)
+                except Exception:
+                    logger.error("Could not verify if the video exists")
+                    import traceback
+                    logger.error(traceback.format_exc())
 
-                # Show progress
-                if muestra_dialogo:
-                    progreso.update((old_div(100, len(opciones))) * opciones.index(opcion), config.get_localized_string(70180) % server_name)
+            # If the video exists and the free mode is available, we get the url
+            if video_exists == True and server_module is not None:
+                for opcion in opciones:
+                    if muestra_dialogo and progreso is not None and progreso.iscanceled():
+                        logger.info("resolve_video_urls_for_playing canceled by user")
+                        break
 
-                # Free mode
-                if opcion == "free":
-                    try:
-                        logger.info("Invoking a %s.get_video_url" % server)
-                        response = serverid.get_video_url(page_url=url, video_password=video_password)
-                        video_urls.extend(response)
-                    except:
-                        logger.error("Error getting url in free mode")
-                        error_messages.append(config.get_localized_string(60014))
-                        import traceback
-                        logger.error(traceback.format_exc())
+                    # Own free and premium option uses the same server
+                    if opcion == "free" or opcion == server:
+                        serverid = server_module
+                        server_name = translate_server_name(server_parameters["name"])
 
-                # Premium mode
-                else:
-                    try:
-                        logger.info("Invoking a %s.get_video_url" % opcion)
-                        response = serverid.get_video_url(page_url=url, premium=True,
-                                                          user=config.get_setting("user", server=opcion),
-                                                          password=config.get_setting("password", server=opcion),
-                                                          video_password=video_password)
-                        if response and response[0][1]:
-                            video_urls.extend(response)
-                        elif response and response[0][0]:
-                            error_messages.append(response[0][0])
-                        else:
+                    # Rest of premium options use a debrider
+                    else:
+                        try:
+                            serverid = __import__('servers.debriders.%s' % opcion, None, None,
+                                                  ["servers.debriders.%s" % opcion])
+                            server_name = get_server_parameters(opcion).get("name", opcion)
+                        except Exception:
+                            logger.error("Could not import debrider: %s" % opcion)
                             error_messages.append(config.get_localized_string(60014))
-                    except:
-                        logger.error("Server errorr: %s" % opcion)
-                        error_messages.append(config.get_localized_string(60014))
-                        import traceback
-                        logger.error(traceback.format_exc())
+                            import traceback
+                            logger.error(traceback.format_exc())
+                            continue
 
-                # If we already have URLS, we stop searching
-                if video_urls and config.get_setting("resolve_stop") == True:
-                    break
+                    # Show progress
+                    if muestra_dialogo and progreso is not None:
+                        progreso.update((old_div(100, len(opciones))) * opciones.index(opcion), config.get_localized_string(70180) % server_name)
 
-            # We close progress
-            if muestra_dialogo:
-                progreso.update(100, config.get_localized_string(60008))
-                progreso.close()
+                    # Free mode
+                    if opcion == "free":
+                        try:
+                            logger.info("Invoking a %s.get_video_url" % server)
+                            response = serverid.get_video_url(page_url=url, video_password=video_password)
+                            video_urls.extend(response)
+                        except Exception:
+                            logger.error("Error getting url in free mode")
+                            error_messages.append(config.get_localized_string(60014))
+                            import traceback
+                            logger.error(traceback.format_exc())
 
-            # If there are no options available, we show the notice of premium accounts
-            if video_exists and not opciones and server_parameters.get("premium"):
-                listapremium = [get_server_parameters(premium)["name"] for premium in server_parameters["premium"]]
-                error_messages.append(
-                    config.get_localized_string(60009) % (server, " o ".join(listapremium)))
+                    # Premium mode
+                    else:
+                        try:
+                            logger.info("Invoking a %s.get_video_url" % opcion)
+                            response = serverid.get_video_url(page_url=url, premium=True,
+                                                              user=config.get_setting("user", server=opcion),
+                                                              password=config.get_setting("password", server=opcion),
+                                                              video_password=video_password)
+                            if response and response[0][1]:
+                                video_urls.extend(response)
+                            elif response and response[0][0]:
+                                error_messages.append(response[0][0])
+                            else:
+                                error_messages.append(config.get_localized_string(60014))
+                        except Exception:
+                            logger.error("Server errorr: %s" % opcion)
+                            error_messages.append(config.get_localized_string(60014))
+                            import traceback
+                            logger.error(traceback.format_exc())
 
-            # If we do not have urls or error messages, we put a generic one
+                    # If we already have URLS, we stop searching
+                    if video_urls and config.get_setting("resolve_stop") == True:
+                        break
+
+                if muestra_dialogo and progreso is not None:
+                    progreso.update(100, config.get_localized_string(60008))
+
+                # If there are no options available, we show the notice of premium accounts
+                if video_exists and not opciones and server_parameters.get("premium"):
+                    listapremium = [get_server_parameters(premium).get("name", premium) for premium in server_parameters["premium"]]
+                    error_messages.append(
+                        config.get_localized_string(60009) % (server, " o ".join(listapremium)))
+
+                # If we do not have urls or error messages, we put a generic one
+                elif not video_urls and not error_messages:
+                    error_messages.append(config.get_localized_string(60014))
+                video_exists = len(video_urls) > 0
             elif not video_urls and not error_messages:
                 error_messages.append(config.get_localized_string(60014))
-            video_exists = len(video_urls) > 0
+        finally:
+            if progreso is not None:
+                try:
+                    progreso.close()
+                except Exception:
+                    pass
 
     return video_urls, video_exists, "<br/>".join(error_messages)
 
