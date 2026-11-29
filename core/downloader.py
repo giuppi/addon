@@ -276,7 +276,7 @@ class Downloader(object):
     def __get_download_headers__(self):
         if self.url.startswith("https"):
             try:
-                conn = urllib.request.urlopen(urllib.request.Request(self.url.replace("https", "http"), headers=self._headers))
+                conn = urllib.request.urlopen(urllib.request.Request(self.url.replace("https", "http"), headers=self._headers), timeout=5)
                 conn.fp._sock.close()
                 self.url = self.url.replace("https", "http")
             except:
@@ -285,7 +285,7 @@ class Downloader(object):
         for x in range(3):
             try:
                 if not sys.hexversion > 0x0204FFFF:
-                    conn = urllib.request.urlopen(urllib.request.Request(self.url, headers=self._headers))
+                    conn = urllib.request.urlopen(urllib.request.Request(self.url, headers=self._headers), timeout=5)
                     conn.fp._sock.close()
                 else:
                     conn = urllib.request.urlopen(urllib.request.Request(self.url, headers=self._headers), timeout=5)
@@ -409,7 +409,7 @@ class Downloader(object):
         if not end: end = ""
         headers.update({"Range": "bytes=%s-%s" % (start, end)})
         if not sys.hexversion > 0x0204FFFF:
-            conn = urllib.request.urlopen(urllib.request.Request(self.url, headers=headers))
+            conn = urllib.request.urlopen(urllib.request.Request(self.url, headers=headers), timeout=5)
         else:
             conn = urllib.request.urlopen(urllib.request.Request(self.url, headers=headers), timeout=5)
         return conn

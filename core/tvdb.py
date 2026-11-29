@@ -408,7 +408,7 @@ class Tvdb(object):
         else: params = jsontools.dump(params)
 
         try:
-            dict_html = requests.post(url, data=params, headers=DEFAULT_HEADERS).json()
+            dict_html = requests.post(url, data=params, headers=DEFAULT_HEADERS, timeout=(5, 10)).json()
 
         except Exception as ex:
             message = "An exception of type %s occured. Arguments:\n%s" % (type(ex).__name__, repr(ex.args))
@@ -429,7 +429,7 @@ class Tvdb(object):
 
         url = HOST + "/refresh_token"
         try:
-            req = requests.get(url, headers=DEFAULT_HEADERS)
+            req = requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10))
 
 
         except req as err:
@@ -534,7 +534,7 @@ class Tvdb(object):
             DEFAULT_HEADERS["Accept-Language"] = lang
             logger.debug("url: %s, \nheaders: %s" % (url, DEFAULT_HEADERS))
 
-            req = requests.get(url, headers=DEFAULT_HEADERS)
+            req = requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10))
 
         except Exception as ex:
             message = "An exception of type %s occured. Arguments:\n%s" % (type(ex).__name__, repr(ex.args))
@@ -594,7 +594,7 @@ class Tvdb(object):
 
         url = HOST + "/series/%s/episodes?page=%s" % (_id, page)
         logger.debug("url: %s, \nheaders: %s" % (url, DEFAULT_HEADERS))
-        js = requests.get(url, headers=DEFAULT_HEADERS).json()
+        js = requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10)).json()
         self.list_episodes[page] = js if 'Error' not in js else {}
         return self.list_episodes[page]
 
@@ -671,7 +671,7 @@ class Tvdb(object):
         try:
             DEFAULT_HEADERS["Accept-Language"] = lang
             logger.debug("url: %s, \nheaders: %s" % (url, DEFAULT_HEADERS))
-            req = requests.get(url, headers=DEFAULT_HEADERS)
+            req = requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10))
 
         except Exception as ex:
             # if isinstance(ex, urllib).HTTPError:
@@ -728,7 +728,7 @@ class Tvdb(object):
         url = HOST + "/search/series?%s" % params
         logger.debug("url: %s, \nheaders: %s" % (url, DEFAULT_HEADERS))
 
-        dict_html =  requests.get(url, headers=DEFAULT_HEADERS).json()
+        dict_html =  requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10)).json()
 
 
         if 'Error' in dict_html:
@@ -809,7 +809,7 @@ class Tvdb(object):
 
         try:
             DEFAULT_HEADERS["Accept-Language"] = lang
-            req = requests.get(url, headers=DEFAULT_HEADERS)
+            req = requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10))
             logger.debug("url: %s, \nheaders: %s" % (url, DEFAULT_HEADERS))
 
         except Exception as ex:
@@ -878,7 +878,7 @@ class Tvdb(object):
             url = HOST + "/series/%s/images/query?%s" % (_id, params)
             logger.debug("url: %s, \nheaders: %s" % (url, DEFAULT_HEADERS))
 
-            res = requests.get(url, headers=DEFAULT_HEADERS)
+            res = requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10))
 
         except Exception as ex:
             # if isinstance(ex, urllib).HTTPError:
@@ -915,7 +915,7 @@ class Tvdb(object):
         DEFAULT_HEADERS["Accept-Language"] = lang
         logger.debug("url: %s, \nheaders: %s" % (url, DEFAULT_HEADERS))
         try:
-            req = requests.get(url, headers=DEFAULT_HEADERS)
+            req = requests.get(url, headers=DEFAULT_HEADERS, timeout=(5, 10))
         except Exception as ex:
             logger.debug("code %s " % ex)
             message = "An exception of type %s occured. Arguments:\n%s" % (type(ex).__name__, repr(ex.args))
@@ -1004,12 +1004,12 @@ class Tvdb(object):
 
         ret_infoLabels['title'] = origen['seriesName']
         ret_infoLabels['tvdb_id'] = origen['id']
-        thumbs = requests.get(HOST + '/series/' + str(origen['id']) + '/images/query?keyType=poster').json()
+        thumbs = requests.get(HOST + '/series/' + str(origen['id']) + '/images/query?keyType=poster', timeout=(5, 10)).json()
         if 'data' in thumbs:
             ret_infoLabels['thumbnail'] = HOST_IMAGE + thumbs['data'][0]['fileName']
         elif 'poster' in origen and origen['poster']:
             ret_infoLabels['thumbnail'] = HOST_IMAGE + origen['poster']
-        fanarts = requests.get(HOST + '/series/' + str(origen['id']) + '/images/query?keyType=fanart').json()
+        fanarts = requests.get(HOST + '/series/' + str(origen['id']) + '/images/query?keyType=fanart', timeout=(5, 10)).json()
         if 'data' in fanarts:
             ret_infoLabels['fanart'] = HOST_IMAGE + fanarts['data'][0]['fileName']
         elif 'fanart' in origen and origen['fanart']:

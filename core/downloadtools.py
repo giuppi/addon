@@ -692,7 +692,7 @@ def downloadIfNotModifiedSince(url, timestamp):
     updated = False
 
     try:
-        response = urllib.request.urlopen(req)
+        response = urllib.request.urlopen(req, timeout=10)
         data = response.read()
 
         # If it gets this far, it has changed

@@ -188,7 +188,7 @@ def regexDbg(item, patron, headers, data=''):
         }
         data = json.dumps(data).encode() if PY3 else json.dumps(data, encoding='latin1')
         r = Request(url + '/api/regex', data, headers=headers)
-        r = urlopen(r).read()
+        r = urlopen(r, timeout=10).read()
         permaLink = json.loads(r)['permalinkFragment']
         webbrowser.open(url + "/r/" + permaLink)
 
@@ -1097,7 +1097,7 @@ def match_dbg(data, patron):
     }
     js = json.dumps(data).encode() if PY3 else json.dumps(data, encoding='latin1')
     r = Request(url + '/api/regex', js, headers=headers)
-    r = urlopen(r).read()
+    r = urlopen(r, timeout=10).read()
     permaLink = json.loads(r)['permalinkFragment']
     webbrowser.open(url + "/r/" + permaLink)
 
@@ -1688,7 +1688,7 @@ def callAds(url, host):
         headers = {{'User-Agent': httptools.random_useragent(),
                     'Origin': host,
                     'Referer': host}}
-        requests.get(url, headers=headers)
-        Thread(target=requests.get, args=(url, headers)).start()
+        requests.get(url, headers=headers, timeout=(5, 10))
+        Thread(target=requests.get, args=(url,), kwargs={'headers': headers, 'timeout': (5, 10)}).start()
     except:
         pass

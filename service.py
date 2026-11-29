@@ -16,6 +16,8 @@ except ImportError:
 try:
     import xbmcvfs
     xbmc.translatePath = xbmcvfs.translatePath
+    xbmc.validatePath = xbmcvfs.validatePath
+    xbmc.makeLegalFilename = xbmcvfs.makeLegalFilename
 except ImportError:
     pass
 from platformcode import config

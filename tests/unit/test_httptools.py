@@ -278,3 +278,75 @@ def test_save_cookies_releases_lock_on_error(monkeypatch):
     finally:
         if acquired:
             httptools.cookies_lock.release()
+
+
+def test_no_direct_http_calls_without_timeout_in_core_platformcode_specials():
+    """CONTRACTS.md §2: no direct requests.* or urlopen() calls without explicit timeout=."""
+    import ast
+    import pathlib
+
+    repo_root = pathlib.Path(__file__).resolve().parents[2]
+    http_methods = {"get", "post", "head", "put", "delete", "request"}
+    offenders = []
+
+    files = [
+        repo_root / name
+        for name in ("default.py", "service.py", "channelselector.py", "contextmenu.py")
+    ]
+    for folder in ("core", "platformcode", "specials"):
+        files.extend(sorted((repo_root / folder).glob("*.py")))
+
+    for path in files:
+        if not path.exists():
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"), filename=str(path))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            func = node.func
+            is_direct_http = False
+            if isinstance(func, ast.Attribute):
+                if func.attr == "urlopen":
+                    is_direct_http = True
+                elif (
+                    func.attr in http_methods
+                    and isinstance(func.value, ast.Name)
+                    and func.value.id == "requests"
+                ):
+                    is_direct_http = True
+            elif isinstance(func, ast.Name) and func.id == "urlopen":
+                is_direct_http = True
+
+            if not is_direct_http:
+                continue
+            has_timeout = any(kw.arg == "timeout" for kw in node.keywords)
+            if not has_timeout:
+                offenders.append(f"{path.relative_to(repo_root)}:{node.lineno}")
+
+    assert offenders == [], f"Direct HTTP calls without timeout=: {offenders}"
+
+
+def test_checkhost_rqst_passes_explicit_timeout(monkeypatch):
+    """platformcode/checkhost.py runs on startup via service.py and must pass timeout to requests.head."""
+    from platformcode import checkhost
+
+    seen = []
+
+    class _FakeResp:
+        status_code = 200
+        url = "https://example.com"
+        history = []
+
+    def _fake_head(url, **kwargs):
+        seen.append((url, kwargs))
+        return _FakeResp()
+
+    monkeypatch.setattr(checkhost.requests, "head", _fake_head)
+    monkeypatch.setattr(checkhost, "get_dns_labels", lambda max_wait=3: ["1.1.1.1", "8.8.8.8"])
+    checker = checkhost.Kdicc(view_msg=False)
+    res = checker.rqst(["https://example.com"])
+
+    assert len(res) == 1
+    assert res[0]["code"] == 200
+    assert seen and "timeout" in seen[0][1]
+    assert seen[0][1]["timeout"] is not None

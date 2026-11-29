@@ -514,7 +514,7 @@ def get_data(payload):
 
             xbmc_json_rpc_url = "http://" + config.get_setting("xbmc_host", "videolibrary") + ":" + str(xbmc_port) + "/jsonrpc"
             req = urllib2.Request(xbmc_json_rpc_url, data=jsontools.dump(payload), headers=headers)
-            f = urllib.urlopen(req)
+            f = urllib.urlopen(req, timeout=10)
             response = f.read()
             f.close()
 
