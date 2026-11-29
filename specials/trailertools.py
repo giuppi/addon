@@ -311,7 +311,8 @@ try:
 
         def onAction(self, action):
             global window_select, result
-            if action in [92, 110, 10]:
+            action_id = action.getId() if hasattr(action, 'getId') else action
+            if action_id in [92, 110, 10]:
                 result = "no_video"
                 self.close()
                 window_select.pop()
@@ -320,35 +321,41 @@ try:
                         del window_select
                 else:
                     window_select[-1].doModal()
+                return
 
             try:
-                if action in [7, 100] and self.getFocusId() == 6:
+                if action_id in [7, 100] and self.getFocusId() == 6:
                     selectitem = self.control_list.getSelectedItem()
+                    if selectitem is None:
+                        return
                     item = Item().fromurl(selectitem.getProperty("item_copy"))
                     if item.action == "play" and self.item.windowed:
                         video_urls, puede, motivo = servertools.resolve_video_urls_for_playing(item.server, item.url)
                         self.close()
-                        xbmc.sleep(200)
+                        xbmc.Monitor().waitForAbort(0.2)
                         if puede:
                             result = video_urls[-1][1]
                         else:
                             result = None
                     elif item.action == "play" and not self.item.windowed:
+                        import time
                         for window in window_select:
                             window.close()
                         retorna = platformtools.play_video(item, force_direct=True)
                         if not retorna:
-                            while not xbmc.Player().isPlaying():
-                                xbmc.sleep(10)
+                            monitor = xbmc.Monitor()
+                            deadline = time.monotonic() + 10.0
+                            while not xbmc.Player().isPlaying() and time.monotonic() < deadline:
+                                if monitor.waitForAbort(0.1):
+                                    break
                             while xbmc.Player().isPlaying():
-                                xbmc.sleep(100)
-                                # if not xbmc.Player().isPlaying():
-                                #     break
+                                if monitor.waitForAbort(0.1):
+                                    break
                         window_select[-1].doModal()
                     else:
                         self.close()
                         buscartrailer(item)
-            except:
+            except Exception:
                 import traceback
                 logger.error(traceback.format_exc())
 except:

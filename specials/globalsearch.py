@@ -691,55 +691,60 @@ class SearchWindow(xbmcgui.WindowXML):
 
         elif control_id in [RESULTS, EPISODESLIST]:
             busy(True)
-            if control_id in [RESULTS]:
-                name = self.CHANNELS.getSelectedItem().getLabel()
-                self.pos = self.RESULTS.getSelectedPosition()
-                item = Item().fromurl(self.RESULTS.getSelectedItem().getProperty('item'))
-            else:
-                item_url = self.EPISODESLIST.getSelectedItem().getProperty('item')
-                if item_url:
-                    item = Item().fromurl(item_url)
-                else:  # no results  item
-                    busy(False)
-                    return
-
-                if item.action != 'episodios':
-                    xbmc.executebuiltin("RunPlugin(plugin://plugin.video.s4me/?" + item_url + ")")
-                    busy(False)
-                    return
-
             try:
-                self.channel = __import__('channels.%s' % item.channel, fromlist=["channels.%s" % item.channel])
-                self.itemsResult = getattr(self.channel, item.action)(item)
-                if self.itemsResult and self.itemsResult[0].server:
-                    from platformcode.launcher import findvideos
-                    busy(False)
-                    findvideos(self.item, self.itemsResult)
-                    return
-            except:
-                import traceback
-                logger.error('error importing/getting search items of ' + item.channel)
-                logger.error(traceback.format_exc())
+                if control_id in [RESULTS]:
+                    selected_res = self.RESULTS.getSelectedItem()
+                    if selected_res is None:
+                        return
+                    self.pos = self.RESULTS.getSelectedPosition()
+                    item_url = selected_res.getProperty('item')
+                    if not item_url:
+                        return
+                    item = Item().fromurl(item_url)
+                else:
+                    selected_ep = self.EPISODESLIST.getSelectedItem()
+                    item_url = selected_ep.getProperty('item') if selected_ep is not None else ''
+                    if item_url:
+                        item = Item().fromurl(item_url)
+                    else:  # no results  item
+                        return
+
+                    if item.action != 'episodios':
+                        xbmc.executebuiltin("RunPlugin(plugin://plugin.video.s4me/?" + item_url + ")")
+                        return
+
+                try:
+                    self.channel = __import__('channels.%s' % item.channel, fromlist=["channels.%s" % item.channel])
+                    self.itemsResult = getattr(self.channel, item.action)(item)
+                    if self.itemsResult and self.itemsResult[0].server:
+                        from platformcode.launcher import findvideos
+                        busy(False)
+                        findvideos(self.item, self.itemsResult)
+                        return
+                except Exception:
+                    import traceback
+                    logger.error('error importing/getting search items of ' + item.channel)
+                    logger.error(traceback.format_exc())
+                    self.itemsResult = []
+
+                self.episodes = self.itemsResult if self.itemsResult else []
                 self.itemsResult = []
+                ep = []
+                for item in self.episodes:
+                    it = xbmcgui.ListItem(item.title)
+                    it.setProperty('item', item.tourl())
+                    ep.append(it)
 
-            self.episodes = self.itemsResult if self.itemsResult else []
-            self.itemsResult = []
-            ep = []
-            for item in self.episodes:
-                it = xbmcgui.ListItem(item.title)
-                it.setProperty('item', item.tourl())
-                ep.append(it)
+                if not ep:
+                    ep = [xbmcgui.ListItem(config.get_localized_string(60347))]
+                    ep[0].setProperty('thumb', channelselector.get_thumb('nofolder.png'))
 
-            if not ep:
-                ep = [xbmcgui.ListItem(config.get_localized_string(60347))]
-                ep[0].setProperty('thumb', channelselector.get_thumb('nofolder.png'))
-
-            self.Focus(EPISODES)
-            self.EPISODESLIST.reset()
-            self.EPISODESLIST.addItems(ep)
-            self.setFocusId(EPISODESLIST)
-
-            busy(False)
+                self.Focus(EPISODES)
+                self.EPISODESLIST.reset()
+                self.EPISODESLIST.addItems(ep)
+                self.setFocusId(EPISODESLIST)
+            finally:
+                busy(False)
 
         elif control_id in [SERVERLIST]:
             server = Item().fromurl(self.getControl(control_id).getSelectedItem().getProperty('item'))
@@ -768,13 +773,23 @@ class SearchWindow(xbmcgui.WindowXML):
         cond = self._actions_condition()
         with cond:
             cond.notify_all()
-        if thread and thread.is_alive():
-            busy(True)
-            for th in self.search_threads:
-                th.cancel()
-            thread.join(timeout=5.0)
-            busy(False)
-        self.close()
+        try:
+            if thread and thread.is_alive():
+                busy(True)
+                try:
+                    for th in self.search_threads:
+                        try:
+                            th.cancel()
+                        except Exception:
+                            pass
+                    try:
+                        thread.join(timeout=5.0)
+                    except Exception:
+                        pass
+                finally:
+                    busy(False)
+        finally:
+            self.close()
 
     def context(self):
         focus = self.getFocusId()

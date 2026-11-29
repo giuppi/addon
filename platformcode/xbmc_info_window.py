@@ -72,11 +72,13 @@ class InfoWindow(xbmcgui.WindowXMLDialog):
             self.close()
 
     def onAction(self, action):
+        action_id = action.getId() if hasattr(action, 'getId') else action
+        if action_id in (BACKSPACE, EXIT):
+            self.close()
+            return
         if self.getFocusId() in [SELECT]:
-            fanart = self.getControl(self.getFocusId()).getSelectedItem().getProperty('fanart')
-            self.getControl(BACKGROUND).setImage(fanart)
-        if action in [BACKSPACE]:
-            self.close()
-        elif action in [EXIT]:
-            self.close()
+            selected = self.getControl(self.getFocusId()).getSelectedItem()
+            if selected is not None:
+                fanart = selected.getProperty('fanart')
+                self.getControl(BACKGROUND).setImage(fanart)
 

@@ -196,6 +196,11 @@ def dialog_register(heading, user=False, email=False, password=False, user_defau
                 if self.captcha_img: self.result['captcha'] = self.getControl(10006).getText()
                 self.close()
 
+        def onAction(self, action):
+            action_id = action.getId() if hasattr(action, 'getId') else action
+            if action_id in (10, 92):
+                self.close()
+
     dialog = Register('Register.xml', config.get_runtime_path()).Start(heading, user, email, password, user_default, email_default, password_default, captcha_img)
     return dialog
 
@@ -2001,12 +2006,14 @@ def prevent_busy():
     xbmc.executebuiltin('Dialog.Close(all,true)')
 
 
-def fakeVideo(sleep = False):
+def fakeVideo(sleep=False, timeout=5.0):
     if len(sys.argv) > 1:
+        import time
         mediaurl = os.path.join(config.get_runtime_path(), "resources", "fakevideo.mp4")
         xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, xbmcgui.ListItem(path=mediaurl))
         monitor = xbmc.Monitor()
-        while not is_playing():
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        while not is_playing() and time.monotonic() < deadline:
             if monitor.waitForAbort(0.2):
                 break
         xbmc.Player().stop()
