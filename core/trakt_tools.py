@@ -228,7 +228,7 @@ def trakt_check(itemlist):
         id_result['movie'] = get_trakt_watched('tmdb', 'movies', True)
         id_result['episode'] = get_trakt_watched('tmdb', 'shows', True)
 
-        with futures.ThreadPoolExecutor() as executor:
+        with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(itemlist)))) as executor:
             [executor.submit(sync, it, id_result) for it in itemlist]
 
     return itemlist

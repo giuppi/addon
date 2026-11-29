@@ -19,6 +19,7 @@ RUNTIME_ROOT_FILES = (
     "contextmenu.py",
     "channels.json",
     "default_channel_settings.json",
+    "tools/UserAgent.csv",
 )
 
 RUNTIME_DIRS = (

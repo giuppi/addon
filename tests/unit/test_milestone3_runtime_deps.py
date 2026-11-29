@@ -475,3 +475,14 @@ def test_vidxgo_resolve_bounded_and_uses_tuple_timeout(monkeypatch):
     assert seen_timeouts and all(isinstance(t, tuple) and len(t) == 2 for t in seen_timeouts)
     # 15s budget -> stops before sweeping all 5 candidates at 6s each (<= 3 calls)
     assert len(seen_timeouts) <= 3
+
+
+def test_service_patches_all_xbmcvfs_path_helpers():
+    """service.py must patch translatePath, validatePath and makeLegalFilename like default.py."""
+    import pathlib
+
+    repo_root = pathlib.Path(__file__).resolve().parents[2]
+    src = (repo_root / "service.py").read_text(encoding="utf-8", errors="replace")
+    assert "xbmc.translatePath = xbmcvfs.translatePath" in src
+    assert "xbmc.validatePath = xbmcvfs.validatePath" in src
+    assert "xbmc.makeLegalFilename = xbmcvfs.makeLegalFilename" in src

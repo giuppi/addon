@@ -34,7 +34,8 @@ import logging
 import time
 import traceback
 
-from threading import Thread
+from collections import OrderedDict
+from threading import RLock, Thread
 
 __version__ = '1.7.0.dev0'
 
@@ -109,7 +110,8 @@ class SqliteDict(DictClass):
     VALID_FLAGS = ['c', 'r', 'w', 'n']
 
     def __init__(self, filename=None, tablename='unnamed', flag='c',
-                 autocommit=False, journal_mode="DELETE", encode=encode, decode=decode, timeout=5):
+                 autocommit=False, journal_mode="DELETE", encode=encode, decode=decode, timeout=5,
+                 cache_max_size=256):
         """
         Initialize a thread-safe sqlite-backed dictionary. The dictionary will
         be a table `tablename` in database file `filename`. A single file (=database)
@@ -172,24 +174,44 @@ class SqliteDict(DictClass):
         self.encode = encode
         self.decode = decode
         self.timeout = timeout
-        self.cache = {}
+        self.cache_max_size = cache_max_size
+        self.cache = OrderedDict()
+        self._io_lock = RLock()
 
         logger.info("opening Sqlite table %r in %r" % (tablename, filename))
         self.conn = self._new_conn()
-        if self.flag == 'r':
-            if self.tablename not in SqliteDict.get_tablenames(self.filename):
-                msg = 'Refusing to create a new table "%s" in read-only DB mode' % tablename
-                raise RuntimeError(msg)
-        else:
-            MAKE_TABLE = 'CREATE TABLE IF NOT EXISTS "%s" (key TEXT PRIMARY KEY, value BLOB)' % self.tablename
-            self.conn.execute(MAKE_TABLE)
-            self.conn.commit()
-        if flag == 'w':
-            self.clear()
+        try:
+            if self.flag == 'r':
+                if self.tablename not in SqliteDict.get_tablenames(self.filename):
+                    msg = 'Refusing to create a new table "%s" in read-only DB mode' % tablename
+                    raise RuntimeError(msg)
+            else:
+                MAKE_TABLE = 'CREATE TABLE IF NOT EXISTS "%s" (key TEXT PRIMARY KEY, value BLOB)' % self.tablename
+                self.conn.execute(MAKE_TABLE)
+                self.conn.commit()
+            if flag == 'w':
+                self.clear()
+        except Exception:
+            try:
+                self.close(do_log=False, force=True)
+            except Exception:
+                pass
+            raise
 
     def _new_conn(self):
         return SqliteMultithread(self.filename, autocommit=self.autocommit, journal_mode=self.journal_mode,
                                  timeout=self.timeout)
+
+    def _ensure_conn(self):
+        if not hasattr(self, 'conn') or self.conn is None:
+            self.conn = self._new_conn()
+
+    def _cache_put(self, key, value):
+        if self.cache_max_size and self.cache_max_size > 0:
+            self.cache[key] = value
+            self.cache.move_to_end(key)
+            while len(self.cache) > self.cache_max_size:
+                self.cache.popitem(last=False)
 
     def __enter__(self):
         if not hasattr(self, 'conn') or self.conn is None:
@@ -249,59 +271,71 @@ class SqliteDict(DictClass):
         return self.iteritems() if major_version > 2 else list(self.iteritems())
 
     def __contains__(self, key):
-        HAS_ITEM = 'SELECT 1 FROM "%s" WHERE key = ?' % self.tablename
-        return self.conn.select_one(HAS_ITEM, (key,)) is not None
+        with self._io_lock:
+            self._ensure_conn()
+            HAS_ITEM = 'SELECT 1 FROM "%s" WHERE key = ?' % self.tablename
+            return self.conn.select_one(HAS_ITEM, (key,)) is not None
 
     def __getitem__(self, key):
-        if key in self.cache.keys():
-            return self.cache[key]
-        GET_ITEM = 'SELECT value FROM "%s" WHERE key = ?' % self.tablename
-        item = self.conn.select_one(GET_ITEM, (key,))
-        if item is None:
-            raise KeyError(key)
-        ret = self.decode(item[0])
-        self.cache[key] = ret
-        return ret
+        with self._io_lock:
+            if key in self.cache:
+                self.cache.move_to_end(key)
+                return self.cache[key]
+            self._ensure_conn()
+            GET_ITEM = 'SELECT value FROM "%s" WHERE key = ?' % self.tablename
+            item = self.conn.select_one(GET_ITEM, (key,))
+            if item is None:
+                raise KeyError(key)
+            ret = self.decode(item[0])
+            self._cache_put(key, ret)
+            return ret
 
     def __setitem__(self, key, value):
         if self.flag == 'r':
             raise RuntimeError('Refusing to write to read-only SqliteDict')
 
-        ADD_ITEM = 'REPLACE INTO "%s" (key, value) VALUES (?,?)' % self.tablename
-        self.conn.execute(ADD_ITEM, (key, self.encode(value)))
-        if self.autocommit:
-            self.commit()
-        self.cache[key] = value
+        with self._io_lock:
+            self._ensure_conn()
+            ADD_ITEM = 'REPLACE INTO "%s" (key, value) VALUES (?,?)' % self.tablename
+            self.conn.execute(ADD_ITEM, (key, self.encode(value)))
+            if self.autocommit:
+                self.commit()
+            self._cache_put(key, value)
 
     def __delitem__(self, key):
         if self.flag == 'r':
             raise RuntimeError('Refusing to delete from read-only SqliteDict')
 
-        if key not in self:
-            raise KeyError(key)
-        DEL_ITEM = 'DELETE FROM "%s" WHERE key = ?' % self.tablename
-        self.conn.execute(DEL_ITEM, (key,))
-        if self.autocommit:
-            self.commit()
-        del self.cache[key]
+        with self._io_lock:
+            if key not in self:
+                raise KeyError(key)
+            self._ensure_conn()
+            DEL_ITEM = 'DELETE FROM "%s" WHERE key = ?' % self.tablename
+            self.conn.execute(DEL_ITEM, (key,))
+            if self.autocommit:
+                self.commit()
+            self.cache.pop(key, None)
 
     def update(self, items=(), **kwds):
         if self.flag == 'r':
             raise RuntimeError('Refusing to update read-only SqliteDict')
 
         try:
-            items = items.items()
+            items = list(items.items())
         except AttributeError:
-            pass
-        items = [(k, self.encode(v)) for k, v in items]
+            items = list(items)
+        encoded_items = [(k, self.encode(v)) for k, v in items]
 
-        UPDATE_ITEMS = 'REPLACE INTO "%s" (key, value) VALUES (?, ?)' % self.tablename
-        self.conn.executemany(UPDATE_ITEMS, items)
-        if kwds:
-            self.update(kwds)
-        if self.autocommit:
-            self.commit()
-        self.cache.update(items)
+        with self._io_lock:
+            self._ensure_conn()
+            UPDATE_ITEMS = 'REPLACE INTO "%s" (key, value) VALUES (?, ?)' % self.tablename
+            self.conn.executemany(UPDATE_ITEMS, encoded_items)
+            if kwds:
+                self.update(kwds)
+            if self.autocommit:
+                self.commit()
+            for k, v in items:
+                self._cache_put(k, v)
 
     def __iter__(self):
         return self.iterkeys()
@@ -310,12 +344,14 @@ class SqliteDict(DictClass):
         if self.flag == 'r':
             raise RuntimeError('Refusing to clear read-only SqliteDict')
 
-        # avoid VACUUM, as it gives "OperationalError: database schema has changed"
-        CLEAR_ALL = 'DELETE FROM "%s";' % self.tablename
-        self.conn.commit()
-        self.conn.execute(CLEAR_ALL)
-        self.conn.commit()
-        self.cache = {}
+        with self._io_lock:
+            self._ensure_conn()
+            # avoid VACUUM, as it gives "OperationalError: database schema has changed"
+            CLEAR_ALL = 'DELETE FROM "%s";' % self.tablename
+            self.conn.commit()
+            self.conn.execute(CLEAR_ALL)
+            self.conn.commit()
+            self.cache.clear()
 
     @staticmethod
     def get_tablenames(filename):
@@ -336,22 +372,24 @@ class SqliteDict(DictClass):
         When `blocking` is False, the commit command is queued, but the data is
         not guaranteed persisted (default implication when autocommit=True).
         """
-        if self.conn is not None:
-            self.conn.commit(blocking)
+        with self._io_lock:
+            if self.conn is not None:
+                self.conn.commit(blocking)
     sync = commit
 
     def close(self, do_log=True, force=False):
         if do_log:
             logger.debug("closing %s" % self)
-        if hasattr(self, 'conn') and self.conn is not None:
-            if self.conn.autocommit and not force:
-                # typically calls to commit are non-blocking when autocommit is
-                # used.  However, we need to block on close() to ensure any
-                # awaiting exceptions are handled and that all data is
-                # persisted to disk before returning.
-                self.conn.commit(blocking=True)
-            self.conn.close(force=force)
-            self.conn = None
+        with self._io_lock:
+            if hasattr(self, 'conn') and self.conn is not None:
+                if self.conn.autocommit and not force:
+                    # typically calls to commit are non-blocking when autocommit is
+                    # used.  However, we need to block on close() to ensure any
+                    # awaiting exceptions are handled and that all data is
+                    # persisted to disk before returning.
+                    self.conn.commit(blocking=True)
+                self.conn.close(force=force)
+                self.conn = None
         if self.in_temp:
             try:
                 os.remove(self.filename)
@@ -407,7 +445,7 @@ class SqliteMultithread(Thread):
         self.journal_mode = journal_mode
         # use request queue of unlimited size
         self.reqs = Queue()
-        self.setDaemon(True)  # python2.5-compatible
+        self.daemon = True
         self.exception = None
         self._sqlitedict_thread_initialized = None
         self.timeout = timeout
@@ -416,26 +454,32 @@ class SqliteMultithread(Thread):
 
 
     def run(self):
+        connect_timeout = max(1.0, float(self.timeout or 5))
         try:
             if self.autocommit:
-                conn = sqlite3.connect(self.filename, isolation_level=None, check_same_thread=False)
+                conn = sqlite3.connect(self.filename, timeout=connect_timeout, isolation_level=None, check_same_thread=False)
             else:
-                conn = sqlite3.connect(self.filename, check_same_thread=False)
+                conn = sqlite3.connect(self.filename, timeout=connect_timeout, check_same_thread=False)
         except Exception:
             self.log.exception("Failed to initialize connection for filename: %s" % self.filename)
             self.exception = sys.exc_info()
             raise
 
         try:
+            conn.execute('PRAGMA busy_timeout = %d' % int(connect_timeout * 1000))
             conn.execute('PRAGMA journal_mode = %s' % self.journal_mode)
             conn.text_factory = str
             cursor = conn.cursor()
             conn.commit()
-            cursor.execute('PRAGMA synchronous=OFF')
+            cursor.execute('PRAGMA synchronous=NORMAL')
         except Exception:
             self.log.exception("Failed to execute PRAGMA statements.")
             self.exception = sys.exc_info()
-            raise
+            try:
+                conn.close()
+            except Exception:
+                pass
+            return
 
         self._sqlitedict_thread_initialized = True
 

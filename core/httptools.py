@@ -12,8 +12,9 @@ except ImportError:
     import urllib, urlparse, cookielib
 
 from collections import deque
+from contextlib import contextmanager
 import os, time, json
-from threading import Lock
+from threading import Lock, get_ident, local
 from core.jsontools import to_utf8
 from platformcode import config, logger
 from core import scrapertools
@@ -75,8 +76,32 @@ def _clamp_timeout_seconds(value, default=_DEFAULT_TIMEOUT_SECONDS):
     return int(val) if val.is_integer() else val
 
 
+_thread_timeout = local()
+
+
+@contextmanager
+def scoped_timeout(timeout):
+    """Apply a thread-local default timeout override without mutating global settings."""
+    prev = getattr(_thread_timeout, 'value', None)
+    _thread_timeout.value = timeout
+    try:
+        yield
+    finally:
+        if prev is None:
+            try:
+                delattr(_thread_timeout, 'value')
+            except AttributeError:
+                pass
+        else:
+            _thread_timeout.value = prev
+
+
 def _normalize_timeout(timeout):
-    base_default = _clamp_timeout_seconds(HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT, _DEFAULT_TIMEOUT_SECONDS)
+    thread_override = getattr(_thread_timeout, 'value', None)
+    base_default = _clamp_timeout_seconds(
+        thread_override if thread_override is not None else HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT,
+        _DEFAULT_TIMEOUT_SECONDS,
+    )
     if isinstance(timeout, (tuple, list)) and len(timeout) == 2:
         connect = _clamp_timeout_seconds(timeout[0], min(base_default, _DEFAULT_CONNECT_CAP_SECONDS))
         read = _clamp_timeout_seconds(timeout[1], base_default)
@@ -267,7 +292,20 @@ def save_cookies(alfa_s=False):
     with cookies_lock:
         if not alfa_s:
             logger.debug("Saving cookies...")
-        cj.save(cookies_file, ignore_discard=True)
+        tmp_path = "%s.%d.%d.tmp" % (cookies_file, os.getpid(), get_ident())
+        try:
+            parent = os.path.dirname(cookies_file)
+            if parent and not os.path.exists(parent):
+                os.makedirs(parent, exist_ok=True)
+            cj.save(tmp_path, ignore_discard=True)
+            os.replace(tmp_path, cookies_file)
+        except Exception:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            raise
 
 
 def random_useragent():
@@ -633,7 +671,11 @@ def downloadpage(url, **opt):
         info_dict, response = fill_fields_post(info_dict, req, response, req_headers, inicio)
 
         if opt.get('cookies', True):
-            save_cookies(alfa_s=opt.get('alfa_s', False))
+            has_cookie_update = bool(getattr(req, 'cookies', None)) or any(
+                str(k).lower() == 'set-cookie' for k in (getattr(req, 'headers', None) or {})
+            )
+            if has_cookie_update:
+                save_cookies(alfa_s=opt.get('alfa_s', False))
 
         if 'api.themoviedb' not in url and not opt.get('alfa_s', False):
             show_infobox(info_dict)

@@ -443,7 +443,7 @@ def editar_enlace_thumbnail(item):
     #     pass
 
     resource_path = 'https://api.github.com/repos/Stream4me/media/git/trees/b36040432b9be120f04e986277fd34f09dcdb4db'
-    for f in sorted(requests.get(resource_path).json().get('tree', []), key=lambda p: p.get('path')):
+    for f in sorted(requests.get(resource_path, timeout=(5, 10)).json().get('tree', []), key=lambda p: p.get('path')):
         nombre = f['path'].replace('thumb_', '').replace('.png', '')
         it_thumb = xbmcgui.ListItem(nombre)
         it_thumb.setArt({ 'thumb': support.thumb(nombre)})

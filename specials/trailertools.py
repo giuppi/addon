@@ -134,7 +134,7 @@ def multi_search(item, itemlist, tipo):
     dialog = platformtools.dialog_progress('Trailer', config.get_localized_string(70115))
     perc = 0
     canceled = False
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=3) as executor:
         ris.append(executor.submit(tmdb_trailers, item, dialog, tipo))
         ris.append(executor.submit(mymovies_search, item))
         ris.append(executor.submit(youtube_search, item))
@@ -238,7 +238,7 @@ def mymovies_search(item):
         return []
 
     itemlist = []
-    with futures.ThreadPoolExecutor() as executor:
+    with futures.ThreadPoolExecutor(max_workers=min(8, max(1, len(js)))) as executor:
         ris = [executor.submit(search_links_mymovies, item.clone(title=it['titolo'], title2='MYmovies', thumbnail=it['immagine'].replace('\\', ''), url=it['url'].replace('\\', ''))) for it in js]
         for r in futures.as_completed(ris):
             if r.result():
@@ -311,7 +311,8 @@ try:
 
         def onAction(self, action):
             global window_select, result
-            if action in [92, 110, 10]:
+            action_id = action.getId() if hasattr(action, 'getId') else action
+            if action_id in [92, 110, 10]:
                 result = "no_video"
                 self.close()
                 window_select.pop()
@@ -320,35 +321,41 @@ try:
                         del window_select
                 else:
                     window_select[-1].doModal()
+                return
 
             try:
-                if action in [7, 100] and self.getFocusId() == 6:
+                if action_id in [7, 100] and self.getFocusId() == 6:
                     selectitem = self.control_list.getSelectedItem()
+                    if selectitem is None:
+                        return
                     item = Item().fromurl(selectitem.getProperty("item_copy"))
                     if item.action == "play" and self.item.windowed:
                         video_urls, puede, motivo = servertools.resolve_video_urls_for_playing(item.server, item.url)
                         self.close()
-                        xbmc.sleep(200)
+                        xbmc.Monitor().waitForAbort(0.2)
                         if puede:
                             result = video_urls[-1][1]
                         else:
                             result = None
                     elif item.action == "play" and not self.item.windowed:
+                        import time
                         for window in window_select:
                             window.close()
                         retorna = platformtools.play_video(item, force_direct=True)
                         if not retorna:
-                            while not xbmc.Player().isPlaying():
-                                xbmc.sleep(10)
+                            monitor = xbmc.Monitor()
+                            deadline = time.monotonic() + 10.0
+                            while not xbmc.Player().isPlaying() and time.monotonic() < deadline:
+                                if monitor.waitForAbort(0.1):
+                                    break
                             while xbmc.Player().isPlaying():
-                                xbmc.sleep(100)
-                                # if not xbmc.Player().isPlaying():
-                                #     break
+                                if monitor.waitForAbort(0.1):
+                                    break
                         window_select[-1].doModal()
                     else:
                         self.close()
                         buscartrailer(item)
-            except:
+            except Exception:
                 import traceback
                 logger.error(traceback.format_exc())
 except:

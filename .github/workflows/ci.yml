@@ -34,6 +34,7 @@ jobs:
             tests/conftest.py \
             tools/health_check.py \
             tools/build_release.py \
+            core/__init__.py \
             core/httptools.py \
             core/hlsdl.py \
             core/js_runtime.py \

@@ -220,7 +220,10 @@ def read(path, linea_inicio=0, total_lineas=None, whence=0, silent=False, vfs=Tr
         if xbmc_vfs and vfs:
             if not exists(path): return False
             f = xbmcvfs.File(path, "r")
-            data = f.read()
+            try:
+                data = f.read()
+            finally:
+                f.close()
 
             if total_lineas == None:
                 total_lineas = 9999999999
@@ -259,7 +262,7 @@ def read(path, linea_inicio=0, total_lineas=None, whence=0, silent=False, vfs=Tr
 
 def write(path, data, mode="w", silent=False, vfs=True):
     """
-    Save the data to a file
+    Save the data to a file (atomically via temp file + os.replace on local overwrite paths).
     @param path: file path to save
     @type path: str
     @param data: data to save
@@ -269,19 +272,50 @@ def write(path, data, mode="w", silent=False, vfs=True):
     """
     path = encode(path)
     try:
+        is_remote = bool(scrapertools.find_single_match(path, r'(^\w+:\/\/)'))
+        if not is_remote and mode in ("w", "wb"):
+            import threading
+            write_mode = "wb" if isinstance(data, bytes) else mode
+            tmp_path = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+            try:
+                parent = os.path.dirname(path)
+                if parent and not os.path.exists(parent):
+                    os.makedirs(parent, exist_ok=True)
+                if "b" in write_mode:
+                    with open(tmp_path, write_mode) as f:
+                        f.write(data)
+                        f.flush()
+                else:
+                    with open(tmp_path, write_mode, encoding="utf-8") as f:
+                        f.write(data)
+                        f.flush()
+                os.replace(tmp_path, path)
+            except Exception:
+                try:
+                    if os.path.exists(tmp_path):
+                        os.remove(tmp_path)
+                except Exception:
+                    pass
+                raise
+            return True
+
         if xbmc_vfs and vfs:
             f = xbmcvfs.File(path, mode)
-            result = f.write(data)
-            f.close()
+            try:
+                result = f.write(data)
+            finally:
+                f.close()
             return bool(result)
         elif path.lower().startswith("smb://"):
             f = samba.smb_open(path, mode)
         else:
             f = open(path, mode)
 
-        f.write(data)
-        f.close()
-    except:
+        try:
+            f.write(data)
+        finally:
+            f.close()
+    except Exception:
         logger.error("ERROR saving file: %s" % path)
         if not silent:
             logger.error(traceback.format_exc())

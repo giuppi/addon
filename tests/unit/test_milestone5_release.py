@@ -41,6 +41,7 @@ def test_build_release_zip_includes_only_runtime_and_license(tmp_path):
     assert "plugin.video.s4me/LICENSE" in names
     assert "plugin.video.s4me/default.py" in names
     assert "plugin.video.s4me/service.py" in names
+    assert "plugin.video.s4me/tools/UserAgent.csv" in names
 
     forbidden_segments = (
         "/.git/",
@@ -48,7 +49,6 @@ def test_build_release_zip_includes_only_runtime_and_license(tmp_path):
         "/.agent/",
         "/docs/",
         "/tests/",
-        "/tools/",
         "/__pycache__/",
         "/.pytest_cache/",
         "/.ruff_cache/",
@@ -59,5 +59,7 @@ def test_build_release_zip_includes_only_runtime_and_license(tmp_path):
         assert name.startswith("plugin.video.s4me/"), f"Unexpected archive root in {name}"
         for seg in forbidden_segments:
             assert seg not in name, f"Forbidden directory in zip: {name}"
+        if "/tools/" in name:
+            assert name == "plugin.video.s4me/tools/UserAgent.csv", f"Dev tool leaked into zip: {name}"
         assert not name.endswith(".pyc"), f"Compiled python file leaked into zip: {name}"
         assert os.path.basename(name) not in forbidden_basenames, f"Forbidden file in zip: {name}"

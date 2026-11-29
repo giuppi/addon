@@ -119,28 +119,36 @@ class MainWindow(xbmcgui.WindowXMLDialog):
             Main(self.getControl(RECOMANDED).getSelectedItem())
 
     def onAction(self, action):
-        if self.getFocusId() in [ACTORS, RECOMANDED]:
-            self.ids[self.getFocusId()] = self.getControl(self.getFocusId()).getSelectedPosition()
-        if self.getFocusId() in [ACTORS, CAST] and action not in [BACKSPACE, EXIT]:
-            actors_more_info(self.getControl(self.getFocusId()).getSelectedItem())
-        if self.getFocusId() in [RECOMANDED]:
-            fanart = self.getControl(self.getFocusId()).getSelectedItem().getProperty('fanart')
-            rating = self.getControl(self.getFocusId()).getSelectedItem().getProperty('rating')
-            if not rating: rating = 'N/A'
-            self.getControl(FANART).setImage(fanart)
-            self.getControl(RATING).setText(rating)
-            cast, actors = get_cast(self.getControl(self.getFocusId()).getSelectedItem())
-            self.getControl(ACTORS).reset()
-            self.getControl(ACTORS).addItems(actors)
-            self.getControl(CAST).reset()
-            self.getControl(CAST).addItems(cast)
-        action = action.getId()
-        if action in [BACKSPACE]:
+        action_id = action.getId() if hasattr(action, 'getId') else action
+        if action_id in [BACKSPACE]:
             self.close()
             remove()
             modal()
-        elif action in [EXIT]:
+            return
+        elif action_id in [EXIT]:
             self.close()
+            return
+
+        focus_id = self.getFocusId()
+        if focus_id in [ACTORS, RECOMANDED]:
+            self.ids[focus_id] = self.getControl(focus_id).getSelectedPosition()
+        if focus_id in [ACTORS, CAST]:
+            selected = self.getControl(focus_id).getSelectedItem()
+            if selected is not None:
+                actors_more_info(selected)
+        if focus_id in [RECOMANDED]:
+            selected = self.getControl(focus_id).getSelectedItem()
+            if selected is not None:
+                fanart = selected.getProperty('fanart')
+                rating = selected.getProperty('rating')
+                if not rating: rating = 'N/A'
+                self.getControl(FANART).setImage(fanart)
+                self.getControl(RATING).setText(rating)
+                cast, actors = get_cast(selected)
+                self.getControl(ACTORS).reset()
+                self.getControl(ACTORS).addItems(actors)
+                self.getControl(CAST).reset()
+                self.getControl(CAST).addItems(cast)
 
 
 def Search(item):
@@ -273,16 +281,21 @@ class SearchWindow(xbmcgui.WindowXMLDialog):
                 Search(self.itemlist[pos])
 
     def onAction(self, action):
-        if self.getFocusId() in [RECOMANDED]:
-            fanart = self.getControl(self.getFocusId()).getSelectedItem().getProperty('fanart')
-            self.getControl(FANART).setImage(fanart)
-        action = action.getId()
-        if action in [BACKSPACE]:
+        action_id = action.getId() if hasattr(action, 'getId') else action
+        if action_id in [BACKSPACE]:
             self.close()
             remove()
             modal()
-        elif action in [EXIT]:
+            return
+        elif action_id in [EXIT]:
             self.close()
+            return
+
+        if self.getFocusId() in [RECOMANDED]:
+            selected = self.getControl(self.getFocusId()).getSelectedItem()
+            if selected is not None:
+                fanart = selected.getProperty('fanart')
+                self.getControl(FANART).setImage(fanart)
 
 
 def Trailer(info):
@@ -334,10 +347,14 @@ class TrailerWindow(xbmcgui.WindowXMLDialog):
     def onClick(self, control_id):
         setFocus(self)
         if control_id in [TRAILERS]:
+            import time
             selected = self.getControl(TRAILERS).getSelectedItem()
+            if selected is None:
+                return
             platformtools.play_video(Item(title=selected.getProperty('title'), action='play', url=selected.getProperty('url'), server='youtube'))
             monitor = xbmc.Monitor()
-            while not xbmc.Player().isPlaying():
+            deadline = time.monotonic() + 10.0
+            while not xbmc.Player().isPlaying() and time.monotonic() < deadline:
                 if monitor.waitForAbort(0.1):
                     break
             self.close()
@@ -347,20 +364,25 @@ class TrailerWindow(xbmcgui.WindowXMLDialog):
             modal()
 
     def onAction(self, action):
-        if self.getFocusId() in [TRAILERS]:
-            self.ids[self.getFocusId()] = self.getControl(self.getFocusId()).getSelectedPosition()
-            fanart = self.getControl(TRAILERS).getSelectedItem().getProperty('fanart')
-            position = self.getControl(TRAILERS).getSelectedItem().getProperty('position')
-            self.getControl(FANART).setImage(fanart)
-            self.getControl(NUMBER).setText(position)
-        action = action.getId()
         global info_list
-        if action in [BACKSPACE]:
+        action_id = action.getId() if hasattr(action, 'getId') else action
+        if action_id in [BACKSPACE]:
             self.close()
             remove()
             modal()
-        elif action in [EXIT]:
+            return
+        elif action_id in [EXIT]:
             self.close()
+            return
+
+        if self.getFocusId() in [TRAILERS]:
+            self.ids[self.getFocusId()] = self.getControl(self.getFocusId()).getSelectedPosition()
+            selected = self.getControl(TRAILERS).getSelectedItem()
+            if selected is not None:
+                fanart = selected.getProperty('fanart')
+                position = selected.getProperty('position')
+                self.getControl(FANART).setImage(fanart)
+                self.getControl(NUMBER).setText(position)
 
 class ImagesWindow(xbmcgui.WindowDialog):
     def __init__(self, *args, **kwargs):

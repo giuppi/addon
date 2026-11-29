@@ -196,6 +196,11 @@ def dialog_register(heading, user=False, email=False, password=False, user_defau
                 if self.captcha_img: self.result['captcha'] = self.getControl(10006).getText()
                 self.close()
 
+        def onAction(self, action):
+            action_id = action.getId() if hasattr(action, 'getId') else action
+            if action_id in (10, 92):
+                self.close()
+
     dialog = Register('Register.xml', config.get_runtime_path()).Start(heading, user, email, password, user_default, email_default, password_default, captcha_img)
     return dialog
 
@@ -1244,32 +1249,40 @@ def play_video(item, strm=False, force_direct=False, autoplay=False):
         default_action = config.get_setting("default_action")
         logger.debug("default_action=%s" % default_action)
 
-        # pass referer
-        if item.referer:
-            httptools.default_headers['Referer'] = item.referer
+        _sentinel = object()
+        prev_referer = httptools.default_headers.get('Referer', _sentinel)
+        try:
+            # pass referer
+            if item.referer:
+                httptools.default_headers['Referer'] = item.referer
 
-        # Open the selection dialog to see the available options
-        opciones, video_urls, seleccion, salir = get_dialogo_opciones(item, default_action, strm, autoplay)
-        if salir or len(opciones) == 0: return
+            # Open the selection dialog to see the available options
+            opciones, video_urls, seleccion, salir = get_dialogo_opciones(item, default_action, strm, autoplay)
+            if salir or len(opciones) == 0: return
 
-        # get default option of addon configuration
-        seleccion = get_seleccion(default_action, opciones, seleccion, video_urls)
-        if seleccion < 0: return # Canceled box
+            # get default option of addon configuration
+            seleccion = get_seleccion(default_action, opciones, seleccion, video_urls)
+            if seleccion < 0: return # Canceled box
 
-        logger.debug("selection=%d" % seleccion)
-        logger.debug("selection=%s" % opciones[seleccion])
+            logger.debug("selection=%d" % seleccion)
+            logger.debug("selection=%s" % opciones[seleccion])
 
-        # run the available option, jdwonloader, download, favorites, add to the video library ... IF IT IS NOT PLAY
-        salir = set_opcion(item, seleccion, opciones, video_urls)
-        if salir:
-            return
+            # run the available option, jdwonloader, download, favorites, add to the video library ... IF IT IS NOT PLAY
+            salir = set_opcion(item, seleccion, opciones, video_urls)
+            if salir:
+                return
 
-        # we get the selected video
-        mediaurl, view, mpd, hls = get_video_seleccionado(item, seleccion, video_urls, autoplay)
-        if not mediaurl: return
-        # to better disguise S4Me as a browser
-        headers = httptools.default_headers
-        headers['Referer'] = item.referer if item.server == 'directo' else item.url
+            # we get the selected video
+            mediaurl, view, mpd, hls = get_video_seleccionado(item, seleccion, video_urls, autoplay)
+            if not mediaurl: return
+            # to better disguise S4Me as a browser
+            headers = httptools.default_headers.copy()
+            headers['Referer'] = item.referer if item.server == 'directo' else item.url
+        finally:
+            if prev_referer is _sentinel:
+                httptools.default_headers.pop('Referer', None)
+            else:
+                httptools.default_headers['Referer'] = prev_referer
         # Kodi does not seems to allow this, leaving there as may work in the future
         # if config.get_setting('resolver_dns'):
         #     try:
@@ -1304,6 +1317,8 @@ def play_video(item, strm=False, force_direct=False, autoplay=False):
         
         if mpd or item.manifest =='mpd':
             if not install_inputstream():
+                if strm and len(sys.argv) > 1:
+                    xbmcplugin.setResolvedUrl(int(sys.argv[1]), False, xlistitem)
                 return
             xlistitem.setProperty('inputstream' if PY3 else 'inputstreamaddon', 'inputstream.adaptive')
             xlistitem.setProperty('inputstream.adaptive.manifest_type', 'mpd')
@@ -1320,6 +1335,8 @@ def play_video(item, strm=False, force_direct=False, autoplay=False):
 
         elif hls or item.manifest == 'hls':# or (mediaurl.split('|')[0].endswith('m3u8') and mediaurl.startswith('http')):
             if not install_inputstream():
+                if strm and len(sys.argv) > 1:
+                    xbmcplugin.setResolvedUrl(int(sys.argv[1]), False, xlistitem)
                 return
             xlistitem.setProperty('inputstream' if PY3 else 'inputstreamaddon', 'inputstream.adaptive')
             xlistitem.setProperty('inputstream.adaptive.manifest_type', 'hls')
@@ -1636,7 +1653,7 @@ def get_video_seleccionado(item, seleccion, video_urls, autoplay=False):
     hls = False
 
     # You have chosen one of the videos
-    if seleccion < len(video_urls):
+    if 0 <= seleccion < len(video_urls):
         mediaurl = video_urls[seleccion][1]
         if len(video_urls[seleccion]) > 4:
             wait_time = video_urls[seleccion][2]
@@ -1651,10 +1668,10 @@ def get_video_seleccionado(item, seleccion, video_urls, autoplay=False):
             wait_time = video_urls[seleccion][2]
         view = True
 
-    if 'mpd' in video_urls[seleccion][0]:
-        mpd = True
-    if 'hls' in video_urls[seleccion][0]:
-        hls = True
+        if 'mpd' in video_urls[seleccion][0]:
+            mpd = True
+        if 'hls' in video_urls[seleccion][0]:
+            hls = True
 
     # If there is no mediaurl it is because the video is not there :)
     logger.debug("mediaurl=" + mediaurl)
@@ -2001,12 +2018,14 @@ def prevent_busy():
     xbmc.executebuiltin('Dialog.Close(all,true)')
 
 
-def fakeVideo(sleep = False):
+def fakeVideo(sleep=False, timeout=5.0):
     if len(sys.argv) > 1:
+        import time
         mediaurl = os.path.join(config.get_runtime_path(), "resources", "fakevideo.mp4")
         xbmcplugin.setResolvedUrl(int(sys.argv[1]), True, xbmcgui.ListItem(path=mediaurl))
         monitor = xbmc.Monitor()
-        while not is_playing():
+        deadline = time.monotonic() + max(0.5, float(timeout))
+        while not is_playing() and time.monotonic() < deadline:
             if monitor.waitForAbort(0.2):
                 break
         xbmc.Player().stop()

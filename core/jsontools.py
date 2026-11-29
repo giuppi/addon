@@ -95,7 +95,7 @@ def get_node_from_file(name_file, node, path=None):
         data = filetools.read(fname)
         dict_data = load(data)
 
-        check_to_backup(data, fname, dict_data)
+        dict_data = _recover_or_backup(data, fname, dict_data)
 
         if node in dict_data:
             dict_node = dict_data[node]
@@ -103,6 +103,26 @@ def get_node_from_file(name_file, node, path=None):
     #logger.debug("dict_node: %s" % dict_node)
 
     return dict_node
+
+
+def _recover_or_backup(data, fname, dict_data):
+    """If primary JSON failed to parse, try recovering from valid .bk; else back up corrupt payload."""
+    if isinstance(dict_data, dict) and dict_data:
+        return dict_data
+
+    from core import filetools
+    bk_path = "%s.bk" % fname
+    if filetools.isfile(bk_path):
+        bk_data = filetools.read(bk_path)
+        bk_dict = load(bk_data, silent=True)
+        if isinstance(bk_dict, dict) and bk_dict:
+            logger.info("Recovered valid JSON backup from %s" % bk_path)
+            return bk_dict
+
+    if data:
+        check_to_backup(data, fname, dict_data)
+
+    return dict_data if isinstance(dict_data, dict) else {}
 
 
 def check_to_backup(data, fname, dict_data):
@@ -121,11 +141,11 @@ def check_to_backup(data, fname, dict_data):
     if not dict_data:
         logger.error("Error loading json from file %s" % fname)
 
-        if data != "":
+        if data and data != "":
             # a new file is created
             from core import filetools
-            title = filetools.write("%s.bk" % fname, data)
-            if title != "":
+            saved = filetools.write("%s.bk" % fname, data)
+            if not saved:
                 logger.error("There was an error saving the file: %s.bk" % fname)
             else:
                 logger.debug("A copy with the name has been saved: %s.bk" % fname)
@@ -164,8 +184,10 @@ def update_node(dict_node, name_file, node, path=None, silent=False):
     fname = filetools.join(path, name_file)
 
     try:
-        data = filetools.read(fname)
-        dict_data = load(data)
+        data = filetools.read(fname) if filetools.isfile(fname) else ""
+        dict_data = load(data, silent=silent) if data else {}
+        if data and not dict_data:
+            dict_data = _recover_or_backup(data, fname, dict_data)
         # it's a dict
         if dict_data:
             if node in dict_data:
@@ -180,7 +202,7 @@ def update_node(dict_node, name_file, node, path=None, silent=False):
             dict_data = {node: dict_node}
         json_data = dump(dict_data)
         result = filetools.write(fname, json_data)
-    except:
+    except Exception:
         logger.error("Could not update %s" % fname)
 
     return result, json_data

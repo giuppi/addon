@@ -100,7 +100,6 @@ def wire_query(domain, server, path='/dns-query', timeout=10):
     return None
 
 
-current_date = datetime.datetime.now()
 CIPHERS = "ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-GCM-SHA384"
 dns_providers = {'cloudflare': {'mode': 'json', 'host': '1.0.0.1',         'path': '/dns-query'},
                  'google':     {'mode': 'json', 'host': '8.8.4.4',         'path': '/resolve'},
@@ -138,8 +137,9 @@ def _resolve(domain):
         return d                                   # IPv4 letterale
     cache = db['dnscache'].get(domain, {})
     ip = None
+    now = datetime.datetime.now()
     if type(cache) != dict or (cache.get('datetime') and
-                               current_date - cache.get('datetime') > datetime.timedelta(hours=1)):
+                               now - cache.get('datetime') > datetime.timedelta(hours=1)):
         cache = None
 
     if not cache:  # not cached
@@ -179,7 +179,7 @@ def _resolve(domain):
 
 
 def write_to_cache(domain, ip):
-    db['dnscache'][domain] = {'ip': ip, 'datetime': current_date}
+    db['dnscache'][domain] = {'ip': ip, 'datetime': datetime.datetime.now()}
 
 
 def flush(domain):
@@ -263,13 +263,13 @@ class CipherSuiteAdapter(HTTPAdapter):
                 parse = urlparse.urlparse(request.url)
             except:
                 raise requests.exceptions.InvalidURL
-            if parse.netloc:
+            if parse.netloc and not flushedDns:
                 domain = parse.netloc
                 logger.info('Request for ' + domain + ' failed')
-                if not flushedDns:
-                    logger.info('Flushing dns cache for ' + domain)
-                    self.flushDns(domain, **kwargs)
-                    return self.send(request, flushedDns=True, **kwargs)
+                logger.info('Flushing dns cache for ' + domain)
+                self.flushDns(domain, **kwargs)
+                return self.send(request, flushedDns=True, **kwargs)
+            raise
         except Exception as e:
             logger.error(e)
             raise e

@@ -1197,6 +1197,6 @@ def call_browser(item):
             except ImportError:
                 import urllib
             short = urllib.urlopen(
-                'https://u.nu/api.php?action=shorturl&format=simple&url=' + item.url).read()
+                'https://u.nu/api.php?action=shorturl&format=simple&url=' + item.url, timeout=10).read()
             platformtools.dialog_ok(config.get_localized_string(20000),
                                     config.get_localized_string(70740) % short)

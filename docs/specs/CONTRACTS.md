@@ -108,3 +108,63 @@ Qualsiasi modifica a `core/`, `platformcode/`, `channels/`, `servers/`, `special
   - `core/filetools.py` (`validate_path()`) neutralizza segmenti `..`; `specials/downloads.py` usa `filetools.safe_join(DOWNLOAD_PATH, ...)` per tutti gli accessi basati su `item.downloadFilename` caricato da JSON.
 - **CLI Health-Check Headless (`tools/health_check.py`)**:
   - Eseguibile offline senza Kodi installato (usa `tests/stubs/kodi_stubs.py` + blocco socket/rete opzionale default-ON), verifica integrità e schema di `channels.json`, `channels/*.json`, `servers/*.json`, tenta `importlib.import_module()` su `channels/` e `servers/`, e produce report JSON e Markdown dei moduli degradati.
+
+## 9. Contratto Integrità & Concurrency `db.sqlite` (Milestone 6 — `C2-01`)
+- **Wrapper `core.db` (`core/__init__.py`)**:
+  - `nested_dict_sqlite` sincronizza `__missing__`, `__getitem__` e `close()` tramite `threading.RLock()` (iterazione sicura su `list(self.keys())`), prevenendo `RuntimeError: dictionary changed size during iteration` e `AttributeError` su connessioni chiuse da thread concorrenti.
+  - Le tabelle di `db.sqlite` sono aperte con `journal_mode="WAL"` e `timeout=15`.
+  - **Auto-recovery corruzione**: su `sqlite3.DatabaseError` in apertura tabella, il file corrotto (e gli eventuali sidecar `-wal`/`-shm`) viene spostato in quarantena (`<db>.corrupt.<ts>`) e il database viene ricreato pulito automaticamente senza crashare l'addon.
+- **Motore `lib/sqlitedict.py` (`SqliteDict` / `SqliteMultithread`)**:
+  - `sqlite3.connect()` riceve `timeout=self.timeout` esplicito ed esegue `PRAGMA busy_timeout` coerente e `PRAGMA synchronous=NORMAL` (mai `PRAGMA synchronous=OFF`). In caso di errore nei PRAGMA di avvio, chiude il descrittore `conn` prima di rilanciare.
+  - Le operazioni `SqliteDict` (`__getitem__`, `__setitem__`, `__delitem__`, `__contains__`, `update`, `clear`, `commit`, `close`) sono protette da `RLock`; `__delitem__` usa `cache.pop(key, None)` senza `KeyError` su chiavi non ancora in cache RAM.
+  - La cache in RAM `SqliteDict.cache` è limitata (`cache_max_size=256` default, FIFO/LRU via `OrderedDict`) per contenere il footprint memoria su Android TV Box low-RAM.
+
+## 10. Contratto UI Modali, `busydialognocancel` & Loop `isPlaying()` (Milestone 7 — `C2-02`)
+- **Chiusura garantita `busydialognocancel` (`specials/globalsearch.py`)**:
+  - Ogni `busy(True)` in `SearchWindow.onClick()` e `SearchWindow.Close()` è protetto da `try...finally: busy(False)`; gli accessi a `getSelectedItem()` verificano `is not None` prima di leggere proprietà/label. `Close()` garantisce sempre `self.close()` anche su eccezione in `cancel()`/`join()`.
+- **Attesa avvio player sempre limitata (`platformcode/platformtools.py`, `platformcode/infoplus.py`, `specials/trailertools.py`)**:
+  - Nessun loop `while not is_playing():` / `while not xbmc.Player().isPlaying():` senza deadline esplicita (`time.monotonic() + timeout`) e `xbmc.Monitor().waitForAbort()` (niente `xbmc.sleep()` in `trailertools.Select.onAction`). Default: `timeout=5.0`s per `platformtools.fakeVideo()`, `timeout=10.0`s per avvio trailer in `infoplus.TrailerWindow` e `trailertools.Select`.
+- **Uscita telecomando prioritaria in `WindowXMLDialog.onAction()`**:
+  - `InfoWindow`, `infoplus.MainWindow`, `infoplus.SearchWindow`, `infoplus.TrailerWindow` controllano `action_id in (BACKSPACE, EXIT)` (`92`, `10`) **prima** di accedere a `getSelectedItem()`, e applicano null-check su `getSelectedItem()` per evitare `AttributeError` su liste vuote.
+  - `platformtools.dialog_register` (`Register`) implementa `onAction()` per chiudersi su `BACKSPACE`/`EXIT` (`92`, `10`).
+
+## 11. Contratto Persistenza Atomica, VFS FD Hygiene & Cookie I/O (Milestone 8 — `C2-03`)
+- **`core/filetools.py`**:
+  - `read()` chiude sempre `xbmcvfs.File` in `try...finally` (zero leak di file descriptor nei loop su canali/videoteca).
+  - `write()` su percorsi locali in modalità sovrascrittura (`"w"`, `"wb"`) scrive su file temporaneo nella stessa directory (`<path>.<pid>.<tid>.tmp`), esegue `flush()` e sostituisce atomicamente con `os.replace(tmp, path)` (rimuovendo `.tmp` in caso di errore, preservando intatto il file originale). I percorsi VFS remoti (`smb://`, ecc.) mantengono il percorso VFS/Samba con chiusura garantita in `try...finally`.
+- **`core/jsontools.py`**:
+  - `check_to_backup()` controlla correttamente il valore booleano restituito da `filetools.write()` (`if not saved:`).
+  - `get_node_from_file()` e `update_node()` su file JSON esistente non vuoto ma corrotto tentano il recovery da `<fname>.bk` se valido; in assenza di backup valido salvano il contenuto corrotto in `<fname>.bk` prima di sovrascrivere, evitando wipe silenziosi dei nodi preesistenti.
+- **`core/httptools.py`**:
+  - `save_cookies()` salva su file temporaneo nella stessa directory di `cookies_file` e sostituisce atomicamente con `os.replace()` dentro `with cookies_lock:` (pulizia `.tmp` in `except`).
+  - `downloadpage()` invoca `save_cookies()` solo quando la risposta ha effettivamente introdotto/aggiornato cookie (`bool(req.cookies)` o header `Set-Cookie`), evitando riscritture sincrone inutili di `cookies.dat` su eMMC ad ogni richiesta HTTP.
+
+## 12. Contratto Pipeline Playback, Resolver & AutoPlay (Milestone 9 — `C2-04`)
+- **`core/servertools.py` (`resolve_video_urls_for_playing`)**:
+  - `progreso` (`DialogProgress`/`DialogProgressBG`) è sempre chiuso in `try...finally`; nel loop sulle opzioni verifica `progreso.iscanceled()` interrompendo i tentativi residui.
+  - `resolve_priority` applica fallback sicuro `int(config.get_setting("resolve_priority") or 0)` clamped agli indici validi.
+  - Se l'import di `servers.<server>` fallisce, imposta `video_exists = False` (nessun accesso `None.get_video_url()`); gli import dei debrider (`servers.debriders.<opcion>`) sono protetti in `try...except`.
+- **`core/autoplay.py` (`start`)**:
+  - Non muta mai l'attributo di classe `Item.autoplay` (imposta `autoplay=True` solo sulle istanze `Item`).
+  - Dopo `platformtools.play_video(..., autoplay=True)` attende l'avvio del player tramite `xbmc.Monitor().waitForAbort()` con timeout limitato (default `5.0s`), uscendo appena `platformtools.is_playing()` diventa `True` invece di valutare a `0ms`.
+- **`platformcode/platformtools.py` (`play_video`, `get_video_seleccionado`)**:
+  - `play_video()` copia `httptools.default_headers.copy()` e non lascia mai `httptools.default_headers['Referer']` mutato al termine della chiamata.
+  - Su fallimento `install_inputstream()` in modalità `strm=True`, invoca `xbmcplugin.setResolvedUrl(int(sys.argv[1]), False, xlistitem)` prima di uscire.
+  - `get_video_seleccionado()` controlla `0 <= seleccion < len(video_urls)` anche per i flag `mpd`/`hls` (nessun `IndexError` OOB).
+- **`platformcode/xbmc_videolibrary.py` (`mark_auto_as_watched`, `next_ep`, `NextDialog`)**:
+  - `mark_as_watched_subThread` viene avviato con `daemon=True`, applica safe-cast su `watched_setting`, `next_ep`, `next_ep_type`, `next_ep_seconds`, chiude `db.close()` in `try...finally` e invoca `platformtools.serverWindow()` solo se `itemlist` è non vuoto e `not monitor.abortRequested()`.
+  - `NextDialog` riceve `info_path` via kwarg (con fallback al path di `next_ep`) e chiude il file `.nfo` in `try...finally`.
+
+## 13. Contratto Stato Globale Concorrente & Risorse Low-RAM (Milestone 10 — `C2-05`)
+- **`core/resolverdns.py`**:
+  - `_resolve()` e `write_to_cache()` usano `datetime.datetime.now()` dinamico (nessun `current_date` congelato a import-time), garantendo scadenza TTL `> 1h` anche nel servizio persistente `service.py`.
+  - `CipherSuiteAdapter.send()` esegue al massimo 1 flush DNS (`flushedDns=True`) e al fallimento successivo rilancia l'eccezione originale (mai ritorno implicito `None`).
+- **`core/tmdb.py`**:
+  - `otmdb_global` è isolato per thread via `threading.local()` in `set_infoLabels_item()` e `find_and_set_infoLabels()`.
+  - `_TMDB_THREADS` è limitato da `min(8, max(1, ...))`.
+- **`core/httptools.py` & `core/servertools.py` (`check_video_link`, `check_list_links`)**:
+  - `httptools` espone `scoped_timeout(timeout)` basato su `threading.local()`, usato da `servertools.check_video_link()` al posto della mutazione globale di `HTTPTOOLS_DEFAULT_DOWNLOAD_TIMEOUT`.
+  - Tutti i `ThreadPoolExecutor` in `core/servertools.py`, `core/support.py` e `specials/videolibrary.py` hanno `max_workers` esplicito e limitato `<= 8`.
+- **`core/item.py` (`tourl`) & `core/support.py` (`vttToSrt`)**:
+  - `Item.tourl()` serializza in JSON compatto (`separators=(",", ":")`) compatibile con `Item().fromurl()`.
+  - `support.vttToSrt()` usa matching lineare `[^\n]*\n` sulle cue VTT (zero backtracking esponenziale / ReDoS).
