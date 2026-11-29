@@ -351,6 +351,10 @@ def render_items(itemlist, parent_item):
         set_view_mode(sys.argv[2], mode)
 
     dirItems = []
+    try:
+        num_version = config.get_platform(True)['num_version']
+    except Exception:
+        num_version = 19.0
 
     def setItem(n, item, parent_item):
         item.itemlistPosition = n
@@ -380,7 +384,16 @@ def render_items(itemlist, parent_item):
         if item.infoLabels.get('clearart'): art['clearart'] = item.infoLabels['clearart']
         if item.infoLabels.get('banner'): art['banner'] = item.infoLabels['banner']
         if item.infoLabels.get('disc'): art['disc'] = item.infoLabels['disc']
-        listitem.setProperty('ResumeTime', str(get_played_time(item)))
+        resume_time = get_played_time(item)
+        if num_version >= 20 and hasattr(listitem, "getVideoInfoTag"):
+            tag = listitem.getVideoInfoTag()
+            if hasattr(tag, "setResumePoint"):
+                try:
+                    tag.setResumePoint(float(resume_time or 0))
+                except (TypeError, ValueError):
+                    pass
+        else:
+            listitem.setProperty('ResumeTime', str(resume_time))
 
         listitem.setArt(art)
 

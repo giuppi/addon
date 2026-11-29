@@ -205,6 +205,9 @@ class _InfoTagVideo:
     def setShowLinks(self, v): self.fields["showlink"] = list(v)
     def setPath(self, v): self.fields["path"] = v
     def setProductionCode(self, v): self.fields["code"] = v
+    def setResumePoint(self, time, totaltime=0.0):
+        self.fields["resumetime"] = float(time)
+        self.fields["totaltime"] = float(totaltime)
     def setCast(self, actors): self.cast = list(actors)
 
 

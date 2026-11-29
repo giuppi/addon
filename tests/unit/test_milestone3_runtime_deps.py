@@ -229,6 +229,29 @@ def test_platformtools_set_infolabels_falls_back_on_kodi_19(monkeypatch):
     assert li.info["video"]["title"] == "Legacy Movie"
 
 
+def test_platformtools_render_items_uses_infotag_resumepoint_on_kodi_20_plus(monkeypatch):
+    import sys
+    import xbmcplugin
+
+    captured = []
+    monkeypatch.setattr(sys, "argv", ["plugin://plugin.video.s4me/", "1", ""])
+    monkeypatch.setattr(xbmcplugin, "addDirectoryItems", lambda handle, items, total=None: captured.extend(items))
+    monkeypatch.setattr(platformtools, "get_played_time", lambda item: 125)
+    monkeypatch.setattr(platformtools, "set_view_mode", lambda *a, **k: None)
+
+    monkeypatch.setattr(xbmc, "getInfoLabel", lambda label: "21.3" if label == "System.BuildVersion" else "")
+    platformtools.render_items([Item(title="Movie", action="play")], Item(channel="special", action=""))
+    li_kodi21 = captured[-1][1]
+    assert li_kodi21.getVideoInfoTag().fields.get("resumetime") == 125.0
+    assert "ResumeTime" not in li_kodi21.properties
+
+    captured.clear()
+    monkeypatch.setattr(xbmc, "getInfoLabel", lambda label: "19.5" if label == "System.BuildVersion" else "")
+    platformtools.render_items([Item(title="Movie", action="play")], Item(channel="special", action=""))
+    li_kodi19 = captured[-1][1]
+    assert li_kodi19.properties.get("ResumeTime") == "125"
+
+
 def test_config_get_platform_supports_kodi_22(monkeypatch):
     monkeypatch.setattr(xbmc, "getInfoLabel", lambda label: "22.0" if label == "System.BuildVersion" else "")
     plat = config.get_platform(True)
