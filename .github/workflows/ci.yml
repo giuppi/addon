@@ -33,6 +33,7 @@ jobs:
             tests/stubs/ \
             tests/conftest.py \
             tools/health_check.py \
+            core/__init__.py \
             core/httptools.py \
             core/hlsdl.py \
             core/js_runtime.py \
