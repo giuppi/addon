@@ -33,6 +33,7 @@ jobs:
             tests/stubs/ \
             tests/conftest.py \
             tools/health_check.py \
+            tools/build_release.py \
             core/__init__.py \
             core/httptools.py \
             core/hlsdl.py \
@@ -62,6 +63,10 @@ jobs:
           python tools/health_check.py \
             --json-out reports/health_check.json \
             --md-out reports/health_check.md
+
+      - name: Build and verify Kodi release ZIP
+        run: |
+          python tools/build_release.py --out-dir reports/dist
 
       - name: Upload health-check report
         if: always() && matrix.python-version == '3.12'
