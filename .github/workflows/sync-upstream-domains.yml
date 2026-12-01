@@ -1,0 +1,35 @@
+name: Sync Upstream Domains
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '15 8 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  sync-domains:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+
+      - name: Fetch channels.json from Stream4me/addon
+        run: |
+          git fetch --no-tags --depth=1 https://github.com/Stream4me/addon.git master
+          git checkout FETCH_HEAD -- channels.json
+
+      - name: Commit and push if channels.json changed
+        run: |
+          if git diff --quiet -- channels.json; then
+            echo "channels.json is already up to date."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add channels.json
+          git commit -m "chore(domains): sync channels.json from Stream4me/addon"
+          git push

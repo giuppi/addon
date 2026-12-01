@@ -509,3 +509,19 @@ def test_service_patches_all_xbmcvfs_path_helpers():
     assert "xbmc.translatePath = xbmcvfs.translatePath" in src
     assert "xbmc.validatePath = xbmcvfs.validatePath" in src
     assert "xbmc.makeLegalFilename = xbmcvfs.makeLegalFilename" in src
+
+
+def test_updater_points_to_fork_and_channels_json_is_valid():
+    """Fork master updater must target giuppi/addon and channels.json must remain valid JSON."""
+    import json
+    import pathlib
+    from platformcode import updater
+
+    assert updater.user == "giuppi"
+    assert updater.repo == "addon"
+    assert updater.branch == "master"
+
+    repo_root = pathlib.Path(__file__).resolve().parents[2]
+    data = json.loads((repo_root / "channels.json").read_text(encoding="utf-8"))
+    assert isinstance(data.get("direct"), dict)
+    assert isinstance(data.get("findhost"), dict)
