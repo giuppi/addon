@@ -9,6 +9,7 @@ from platformcode import config, logger, platformtools
 import json
 import xbmc
 import re
+from threading import Lock
 from lib import githash
 try:
     import urllib.request as urllib
@@ -28,6 +29,7 @@ repo = 'addon'
 addonDir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 maxPage = 5  # le api restituiscono 30 commit per volta, quindi se si è rimasti troppo indietro c'è bisogno di andare avanti con le pagine
 trackingFile = "last_commit.txt"
+_update_lock = Lock()
 
 
 def loadCommits(page=1):
@@ -53,6 +55,16 @@ def loadCommits(page=1):
 
 # ret -> aggiornato, necessita reload service
 def check(background=False):
+    if not _update_lock.acquire(blocking=False):
+        logger.info('Aggiornamento già in corso: skip')
+        return False, False
+    try:
+        return _check_impl(background=background)
+    finally:
+        _update_lock.release()
+
+
+def _check_impl(background=False):
     if not config.get_setting('addon_update_enabled'):
         return False, False
     logger.info('Cerco aggiornamenti..')

@@ -1,7 +1,7 @@
 # STATE.md — Stato Sessione & Roadmap
 
-- **Ultimo aggiornamento**: 2026-12-01 (Sync domini `042ada55`, workflow `sync-upstream-domains.yml`, auto-updater puntato al fork `giuppi/addon` su `master` — **96 passed**)
-- **Stato attuale**: **Milestone 0–10 completate** (**Ciclo 1 + Ciclo 2 chiusi**, **96 passed**).
+- **Ultimo aggiornamento**: 2026-12-01 (Fix race condition `updater.check()` + `last_commit.txt` in `build_release.py` — **97 passed**)
+- **Stato attuale**: **Milestone 0–10 completate** (**Ciclo 1 + Ciclo 2 chiusi**, **97 passed**).
 - **Release Readiness**: **Ready for UAT on Real Kodi**. Core, UI/background, runtime Kodi 19–22, sicurezza, integrità `db.sqlite` (M6), trappole UI/telecomando (M7), persistenza atomica & cookie throttle (M8), pipeline playback/resolver/autoplay (M9), stato globale concorrente / cap ThreadPool / performance low-RAM (M10), packaging `.zip` e suite offline (`pytest tests/unit` + `ruff` + `tools/health_check.py` + `tools/build_release.py`) sono verdi.
 
 ## Roadmap Ciclo 2 (Milestone 6 → 10)
