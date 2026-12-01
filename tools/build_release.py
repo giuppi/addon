@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import subprocess
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -173,9 +174,21 @@ def build_release_zip(repo_root=REPO_ROOT, out_dir=None, output_path=None, dry_r
 
     if not dry_run:
         os.makedirs(os.path.dirname(zip_path), exist_ok=True)
+        head_sha = None
+        if "last_commit.txt" not in rel_files and os.path.isdir(os.path.join(repo_root, ".git")):
+            try:
+                head_sha = subprocess.check_output(
+                    ["git", "-C", repo_root, "rev-parse", "HEAD"],
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                ).strip()
+            except Exception:
+                head_sha = None
         with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for rel in rel_files:
                 zf.write(os.path.join(repo_root, rel), arcname=f"{addon_id}/{rel}")
+            if head_sha:
+                zf.writestr(f"{addon_id}/last_commit.txt", head_sha)
 
     return {
         "addon_id": addon_id,

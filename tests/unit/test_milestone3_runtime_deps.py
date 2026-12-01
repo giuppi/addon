@@ -509,3 +509,33 @@ def test_service_patches_all_xbmcvfs_path_helpers():
     assert "xbmc.translatePath = xbmcvfs.translatePath" in src
     assert "xbmc.validatePath = xbmcvfs.validatePath" in src
     assert "xbmc.makeLegalFilename = xbmcvfs.makeLegalFilename" in src
+
+
+def test_updater_check_prevents_concurrent_runs(monkeypatch):
+    """Concurrent updater.check() calls must skip immediately instead of racing on addon-master."""
+    import threading
+    from platformcode import updater
+
+    entered = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def _slow_load_commits(page=1):
+        calls.append(page)
+        entered.set()
+        release.wait(timeout=2.0)
+        return []
+
+    monkeypatch.setattr(config, "get_setting", lambda key, *a, **k: True if key == "addon_update_enabled" else "")
+    monkeypatch.setattr(updater, "loadCommits", _slow_load_commits)
+
+    t1 = threading.Thread(target=updater.check, kwargs={"background": False})
+    t1.start()
+    assert entered.wait(timeout=2.0)
+
+    res2 = updater.check(background=False)
+    release.set()
+    t1.join(timeout=2.0)
+
+    assert res2 == (False, False)
+    assert len(calls) == 1
